@@ -321,6 +321,21 @@ HTML_TEMPLATE = """<!DOCTYPE html>
             font-size: 0.72rem;
             margin-top: 6px;
         }
+        .filter-btn {
+            background: #1e1f2b;
+            border: 1px solid #3d3d52;
+            color: #9fa8da;
+            padding: 3px 8px;
+            font-size: 0.70rem;
+            border-radius: 4px;
+            cursor: pointer;
+            transition: all 0.2s ease;
+        }
+        .filter-btn.active, .filter-btn:hover {
+            background: #3d5afe;
+            border-color: #536dfe;
+            color: #ffffff;
+        }
         .metrics-table th, .metrics-table td {
             padding: 5px 6px;
             text-align: right;
@@ -514,7 +529,9 @@ HTML_TEMPLATE = """<!DOCTYPE html>
                     <div class="radio-btn" data-layer="vv">Радар VV (дБ)</div>
                     <div class="radio-btn" data-layer="vh">Радар VH (дБ)</div>
                     <div class="radio-btn" data-layer="ratio">Ratio (VV - VH)</div>
-                    <div class="radio-btn" data-layer="res_ratio" style="grid-column: span 2;">Карта остатков (I / R̂, coolwarm)</div>
+                    <div class="radio-btn" data-layer="res_ratio">I / R̂ (линейный, coolwarm)</div>
+                    <div class="radio-btn" data-layer="res_db">Невязка остатка (дБ, bwr)</div>
+                    <div class="radio-btn" data-layer="point_targets" style="grid-column: span 2;">Маска точечных целей (Preserved Targets > 4σ)</div>
                 </div>
             </div>
 
@@ -534,6 +551,11 @@ HTML_TEMPLATE = """<!DOCTYPE html>
             <div class="section">
                 <div class="section-title">5. Численные метрики качества</div>
                 <div id="gis-pair-comparison" style="margin-bottom: 12px;"></div>
+                <div style="display: flex; gap: 6px; margin-bottom: 8px;">
+                    <button class="filter-btn active" id="btn-metric-all" onclick="setMetricFilter('all')">Все метрики</button>
+                    <button class="filter-btn" id="btn-metric-judges" onclick="setMetricFilter('judges')">Система Трех Судей</button>
+                    <button class="filter-btn" id="btn-metric-classic" onclick="setMetricFilter('classic')">Классические метрики</button>
+                </div>
                 <div style="font-size: 0.72rem; color: #9fa8da; margin-bottom: 6px; font-weight: 600;">Сводная таблица всех фильтров:</div>
                 <div style="overflow-x: auto; max-width: 100%;">
                 <table class="metrics-table">
@@ -707,6 +729,15 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         let currentPipeB = "gamma";
         let currentLayer = "rgb";
         let splitPct = 50.0;
+        let currentMetricGroup = 'all';
+
+        function setMetricFilter(group) {
+            currentMetricGroup = group;
+            document.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active'));
+            const btn = document.getElementById('btn-metric-' + group);
+            if (btn) btn.classList.add('active');
+            updateMetricsTable();
+        }
 
         let seasonalAImageUrl = null;
         let seasonalAMetrics = null;
@@ -905,12 +936,24 @@ HTML_TEMPLATE = """<!DOCTYPE html>
             const pipeKeys = Object.keys(currentPipelines);
             const selectA = document.getElementById('pipe-a-select');
             const selectB = document.getElementById('pipe-b-select');
-            selectA.innerHTML = pipeKeys.map(k => `<option value="${k}">${currentPipelines[k].name}</option>`).join('');
-            selectB.innerHTML = pipeKeys.map(k => `<option value="${k}">${currentPipelines[k].name}</option>`).join('');
+            
+            const metaMap = {};
+            if (typeof FILTER_METADATA !== 'undefined' && Array.isArray(FILTER_METADATA)) {
+                FILTER_METADATA.forEach(m => { metaMap[m.id] = m.last_modified; });
+            }
+
+            const formatOpt = (k) => {
+                const p = currentPipelines[k];
+                const dt = metaMap[k] ? ` [${metaMap[k]}]` : '';
+                return `<option value="${k}">${p.name}${dt}</option>`;
+            };
+
+            selectA.innerHTML = pipeKeys.map(formatOpt).join('');
+            selectB.innerHTML = pipeKeys.map(formatOpt).join('');
             
             if (!pipeKeys.includes(currentPipeA)) currentPipeA = pipeKeys[0];
             if (!pipeKeys.includes(currentPipeB)) {
-                currentPipeB = pipeKeys.includes("multitemp_gt") ? "multitemp_gt" : (pipeKeys.includes("ftv") ? "ftv" : pipeKeys[pipeKeys.length - 1]);
+                currentPipeB = pipeKeys.includes("multitemp_gt") ? "multitemp_gt" : (pipeKeys.includes("tau_v") ? "tau_v" : pipeKeys[pipeKeys.length - 1]);
             }
             selectA.value = currentPipeA;
             selectB.value = currentPipeB;
@@ -1804,6 +1847,18 @@ HTML_TEMPLATE = """<!DOCTYPE html>
                 score = -diff / Math.max(Math.abs(vA), 0.05);
             } else if (metricKey === 'psnr' || metricKey === 'ssim') {
                 score = diff / Math.max(Math.abs(vA), 0.05);
+            } else if (metricKey === 'judge1_bias_db' || metricKey === 'judge1_d_rho') {
+                const distA = Math.abs(vA);
+                const distB = Math.abs(vB);
+                score = (distA - distB) / Math.max(distA, 0.05);
+            } else if (metricKey === 'judge2_mse_ln' || metricKey === 'judge2_rmse_pct') {
+                score = -diff / Math.max(Math.abs(vA), 0.01);
+            } else if (metricKey === 'judge1_var_ln_r') {
+                const distA = Math.abs(vA - 0.22);
+                const distB = Math.abs(vB - 0.22);
+                score = (distA - distB) / Math.max(distA, 0.05);
+            } else if (metricKey === 'judge1_status') {
+                score = (vB === 'PASS' ? 1.0 : -1.0) - (vA === 'PASS' ? 1.0 : -1.0);
             }
 
             const t = Math.max(-1.0, Math.min(1.0, score));
@@ -1848,18 +1903,34 @@ HTML_TEMPLATE = """<!DOCTYPE html>
             const metricsA = pipeA.metrics || {};
             const metricsB = (isCustomBActive && customBMetrics) ? customBMetrics : (pipeB.metrics || {});
 
-            const metricDefs = [
-                { key: 'enl', name: 'ENL (Гладкость)', format: v => typeof v === 'number' ? v.toFixed(2) : (v || '-') },
-                { key: 'epi', name: 'EPI (Границы)', format: v => typeof v === 'number' ? v.toFixed(3) : (v || '-') },
-                { key: 'bias_db', name: 'Bias (дБ)', format: v => typeof v === 'number' ? v.toFixed(3) : (v || '-') },
-                { key: 'ratio_var', name: 'Var(r) (→ 0.227)', format: v => typeof v === 'number' ? v.toFixed(3) : (v || '-') },
-                { key: 'moran_i', name: 'Moran I (Автокорр.)', format: v => typeof v === 'number' ? v.toFixed(3) : (v || '-') },
-                { key: 'ssi', name: 'SSI (< 1.0)', format: v => typeof v === 'number' ? v.toFixed(3) : (v || '-') },
-                { key: 'smpi', name: 'SMPI (Качество)', format: v => typeof v === 'number' ? v.toFixed(3) : (v || '-') },
-                { key: 'psnr', name: 'PSNR vs GT (дБ)', format: v => typeof v === 'number' ? v.toFixed(2) : (v || '-') },
-                { key: 'ssim', name: 'SSIM vs GT', format: v => typeof v === 'number' ? v.toFixed(3) : (v || '-') },
-                { key: 'time_ms', name: 'Время работы (мс)', format: v => typeof v === 'number' ? v.toFixed(2) + ' мс' : (v || '-') },
+            const allMetricDefs = [
+                // 1. Классические локальные метрики
+                { key: 'enl', name: 'ENL (Гладкость)', group: 'classic', format: v => typeof v === 'number' ? v.toFixed(2) : (v || '-') },
+                { key: 'epi', name: 'EPI (Границы)', group: 'classic', format: v => typeof v === 'number' ? v.toFixed(3) : (v || '-') },
+                { key: 'bias_db', name: 'Bias (дБ)', group: 'classic', format: v => typeof v === 'number' ? v.toFixed(3) : (v || '-') },
+                { key: 'ratio_var', name: 'Var(r) (→ 0.227)', group: 'classic', format: v => typeof v === 'number' ? v.toFixed(3) : (v || '-') },
+                { key: 'ssi', name: 'SSI (< 1.0)', group: 'classic', format: v => typeof v === 'number' ? v.toFixed(3) : (v || '-') },
+                { key: 'smpi', name: 'SMPI (Качество)', group: 'classic', format: v => typeof v === 'number' ? v.toFixed(3) : (v || '-') },
+                { key: 'psnr', name: 'PSNR vs GT (дБ)', group: 'classic', format: v => typeof v === 'number' ? v.toFixed(2) : (v || '-') },
+                { key: 'ssim', name: 'SSIM vs GT', group: 'classic', format: v => typeof v === 'number' ? v.toFixed(3) : (v || '-') },
+                { key: 'time_ms', name: 'Время работы (мс)', group: 'classic', format: v => typeof v === 'number' ? v.toFixed(2) + ' мс' : (v || '-') },
+
+                // 2. Система Трех Судей
+                { key: 'looks_est', name: 'Оценка L (взгляды)', group: 'judges', format: v => typeof v === 'number' ? v.toFixed(2) : (v || '-') },
+                { key: 'judge1_status', name: 'Судья 1: Статус', group: 'judges', format: v => v ? `<span style="padding:2px 6px; border-radius:3px; font-weight:bold; ${v==='PASS'?'background:#00e676;color:#000':'background:#ff5252;color:#fff'}">${v}</span>` : '-' },
+                { key: 'judge1_bias_db', name: 'Судья 1: Bias r (дБ)', group: 'judges', format: v => typeof v === 'number' ? v.toFixed(3) : (v || '-') },
+                { key: 'judge1_var_ln_r', name: 'Судья 1: Var(ln r)', group: 'judges', format: v => typeof v === 'number' ? v.toFixed(4) : (v || '-') },
+                { key: 'judge1_psi1_target', name: 'Судья 1: Цель ψ₁(L)', group: 'judges', format: v => typeof v === 'number' ? v.toFixed(4) : (v || '-') },
+                { key: 'judge1_d_rho', name: 'Судья 1: Δρ(1) (автокорр.)', group: 'judges', format: v => typeof v === 'number' ? (v > 0 ? '+' : '') + v.toFixed(4) : (v || '-') },
+                { key: 'judge2_mse_ln', name: 'Судья 2: Риск MSE ln', group: 'judges', format: v => typeof v === 'number' ? v.toFixed(4) : (v || '-') },
+                { key: 'judge2_rmse_pct', name: 'Судья 2: RMSE (%)', group: 'judges', format: v => typeof v === 'number' ? v.toFixed(2) + '%' : (v || '-') },
             ];
+
+            const metricDefs = allMetricDefs.filter(m => {
+                if (currentMetricGroup === 'judges') return m.group === 'judges';
+                if (currentMetricGroup === 'classic') return m.group === 'classic';
+                return true;
+            });
 
             const cardEl = document.getElementById('gis-pair-comparison');
             if (cardEl) {

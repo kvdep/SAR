@@ -748,3 +748,12 @@ def filter_cascade_triplet(vv: np.ndarray, vh: np.ndarray, **kwargs) -> Tuple[np
     b1_vv, b1_vh = _bilateral_1ch(vv), _bilateral_1ch(vh)
     ftv_vv, ftv_vh = filter_joint_ftv(b1_vv, b1_vh)
     return _bilateral_1ch(ftv_vv), _bilateral_1ch(ftv_vh)
+
+
+# -----------------------------------------------------------------------------
+# 9. ПОДКЛЮЧЕНИЕ НОВЫХ ПРЕДЛОЖЕННЫХ АЛГОРИТМОВ (2026-11-09)
+# -----------------------------------------------------------------------------
+try:
+    from . import filters_proposed
+except ImportError:
+    import filters_proposed

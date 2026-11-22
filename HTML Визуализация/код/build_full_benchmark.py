@@ -82,11 +82,14 @@ def process_bench_case(
     input_fname: str,
     paper_outputs: Dict[str, Tuple[str, str]],
     gt_fname: Optional[str] = None
-) -> Dict[str, Any]:
+) -> Optional[Dict[str, Any]]:
     """Обрабатывает один эталонный тестовый случай из научной статьи."""
-    print(f"\n[ЭТАЛОН] Обработка тестового случая: {bench_id} ({paper_name})...")
-
     inp_path = os.path.join(PAPER_DIR, input_fname)
+    if not os.path.exists(inp_path):
+        print(f"  [ПРОПУСК] Эталон статьи {bench_id} пропущен: файл {input_fname} отсутствует.")
+        return None
+
+    print(f"\n[ЭТАЛОН] Обработка тестового случая: {bench_id} ({paper_name})...")
     im_in_u8 = Image.open(inp_path).convert("L")
     im_in = np.array(im_in_u8).astype(np.float32) / 255.0
 
@@ -187,6 +190,16 @@ def main():
 
         seasons_dict: Dict[str, Any] = {}
 
+        # Предварительная загрузка многовременного ряда сцены (для Quegan-Yu, TAU-V, Судьи 2)
+        s_data = np.load(sc.seasons_file) if os.path.exists(sc.seasons_file) else None
+        stack_vv = []
+        stack_vh = []
+        if s_data is not None:
+            for s_name in ["winter", "spring", "summer", "autumn"]:
+                if f"{s_name}_vv" in s_data and f"{s_name}_vh" in s_data:
+                    stack_vv.append(s_data[f"{s_name}_vv"])
+                    stack_vh.append(s_data[f"{s_name}_vh"])
+
         for t_key in temporal_keys:
             print(f"  -> Расчет фильтрации для среза: '{t_key}'...")
             try:
@@ -198,21 +211,42 @@ def main():
             has_gt = vv_gt is not None
             s_pipe_dict: Dict[str, Any] = {}
 
+            # Поиск независимой второй даты для кросс-валидации риска MSE (Судья 2)
+            ref2_vv = None
+            if s_data is not None:
+                alt_seasons = [s for s in ["summer", "autumn", "winter", "spring"] if s != t_key and f"{s}_vv" in s_data]
+                if alt_seasons:
+                    ref2_vv = s_data[f"{alt_seasons[0]}_vv"]
+
+            # Маска постоянных точечных отражателей сцены (I > mu + 4*sigma)
+            mu_raw = float(np.mean(vv_raw))
+            std_raw = float(np.std(vv_raw))
+            pt_mask = (vv_raw > (mu_raw + 4.0 * std_raw)).astype(np.float32)
+
             # Запуск каждого зарегистрированного фильтра
             for p_id, spec in all_filters.items():
-                out_vv, out_vh = spec.execute(vv_raw, vh_raw)
+                t0_exec = time.perf_counter()
+                out_vv, out_vh = spec.execute(
+                    vv_raw, vh_raw,
+                    temporal_stack_vv=stack_vv,
+                    temporal_stack_vh=stack_vh
+                )
+                t1_exec = time.perf_counter()
+                exec_time_ms = (t1_exec - t0_exec) * 1000.0
 
                 vv_db = 10.0 * np.log10(np.maximum(out_vv, 1e-6))
                 vh_db = 10.0 * np.log10(np.maximum(out_vh, 1e-6))
                 ratio_db = vv_db - vh_db
                 res_ratio = vv_raw / np.maximum(out_vv, 1e-8) if p_id != "raw" else np.ones_like(vv_raw)
+                res_db = 10.0 * np.log10(np.maximum(res_ratio, 1e-6)) if p_id != "raw" else np.zeros_like(vv_raw)
 
                 m = compute_metrics(
                     vv_raw, out_vv,
                     gt_lin=(vv_gt if (t_key == "spring" and has_gt) else None),
-                    looks=4.4
+                    looks=4.4,
+                    ref2_lin=ref2_vv
                 )
-                m["time_ms"] = benchmark_filter(spec, vv_raw, vh_raw, n_runs=BENCHMARK_RUNS)
+                m["time_ms"] = round(exec_time_ms, 2)
 
                 s_pipe_dict[p_id] = {
                     "name": spec.name,
@@ -223,6 +257,8 @@ def main():
                         "ratio": array_to_webp_base64(ratio_db, 0.0, 20.0, cmap_name="viridis", quality=WEBP_QUALITY),
                         "rgb": rgb_composite_webp_base64(vv_db, vh_db, ratio_db, quality=WEBP_QUALITY),
                         "res_ratio": array_to_webp_base64(res_ratio, 0.0, 2.5, cmap_name="coolwarm", quality=WEBP_QUALITY),
+                        "res_db": array_to_webp_base64(res_db, -6.0, 6.0, cmap_name="bwr", quality=WEBP_QUALITY),
+                        "point_targets": array_to_webp_base64(pt_mask, 0.0, 1.0, cmap_name="hot", quality=WEBP_QUALITY),
                     }
                 }
 
@@ -233,7 +269,8 @@ def main():
                 gt_ratio_db = gt_vv_db - gt_vh_db
                 gt_res = vv_raw / np.maximum(vv_gt, 1e-8)
 
-                m_gt = compute_metrics(vv_raw, vv_gt, gt_lin=vv_gt, looks=4.4)
+                gt_res_db = 10.0 * np.log10(np.maximum(gt_res, 1e-6))
+                m_gt = compute_metrics(vv_raw, vv_gt, gt_lin=vv_gt, looks=4.4, ref2_lin=ref2_vv)
                 m_gt["time_ms"] = 0.0
                 s_pipe_dict["multitemp_gt"] = {
                     "name": "17. GEE Multi-Temporal Ground Truth (Эталон)",
@@ -244,6 +281,8 @@ def main():
                         "ratio": array_to_webp_base64(gt_ratio_db, 0.0, 20.0, cmap_name="viridis", quality=WEBP_QUALITY),
                         "rgb": rgb_composite_webp_base64(gt_vv_db, gt_vh_db, gt_ratio_db, quality=WEBP_QUALITY),
                         "res_ratio": array_to_webp_base64(gt_res, 0.0, 2.5, cmap_name="coolwarm", quality=WEBP_QUALITY),
+                        "res_db": array_to_webp_base64(gt_res_db, -6.0, 6.0, cmap_name="bwr", quality=WEBP_QUALITY),
+                        "point_targets": array_to_webp_base64(pt_mask, 0.0, 1.0, cmap_name="hot", quality=WEBP_QUALITY),
                     }
                 }
 
@@ -259,7 +298,7 @@ def main():
             "center": sc.center,
             "zoom": sc.zoom,
             "bounds": leaflet_bounds,
-            "shape": list(seasons_dict[default_temporal]["raw"]["layers"]["vv"].__len__()),  # информационная длина
+            "shape": list(vv_raw.shape),
             "pipelines": seasons_dict[default_temporal],
             "seasons": seasons_dict,
         }
@@ -267,7 +306,7 @@ def main():
 
     # 2. Обработка эталонов статей (arXiv)
     print("\n[ИНФОРМАЦИЯ] Обработка эталонных тестовых случаев из научных статей...")
-    app_data["_benchmarks"] = [
+    raw_bench = [
         process_bench_case(
             bench_id="vitale",
             paper_name="Vitale et al. (arXiv:2104.09350v2, IEEE JSTARS 2021)",
@@ -326,6 +365,7 @@ def main():
             gt_fname="Sim2Real_2026_p6_img0_308x308.png"
         )
     ]
+    app_data["_benchmarks"] = [b for b in raw_bench if b is not None]
 
     # 3. Сериализация в единый JSON и внедрение в HTML шаблон
     print("\n[ИНФОРМАЦИЯ] Сериализация данных в JSON...")

@@ -328,7 +328,10 @@ def load_scene_rasters(
 
 
 def get_available_temporal_keys(scene_spec: SceneSpec) -> List[str]:
-    """Возвращает список всех доступных дат/сезонов для полигона."""
+    """Возвращает список всех доступных дат/сезонов для полигона с поддержкой фильтрации через SAR_SEASONS."""
+    filter_env = os.environ.get("SAR_SEASONS", "")
+    allowed = [s.strip() for s in filter_env.split(",") if s.strip()] if filter_env else None
+
     keys = ["spring"]
     if os.path.exists(scene_spec.seasons_file):
         s_data = np.load(scene_spec.seasons_file)
@@ -338,4 +341,9 @@ def get_available_temporal_keys(scene_spec: SceneSpec) -> List[str]:
     for k in scene_spec.custom_dates.keys():
         if k not in keys:
             keys.append(k)
+
+    if allowed:
+        filtered = [k for k in keys if k in allowed]
+        if filtered:
+            keys = filtered
     return keys
