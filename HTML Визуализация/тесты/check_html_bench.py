@@ -7,13 +7,30 @@ HTML_PATH = os.path.abspath(os.path.join(SCRIPT_DIR, "..", "html", "index.html")
 if not os.path.exists(HTML_PATH):
     raise FileNotFoundError(f"Файл визуализации не найден: {HTML_PATH}")
 
-with open(HTML_PATH, "r", encoding="utf-8") as f:
-    text = f.read()
+DATA_JS_PATH = os.path.abspath(os.path.join(SCRIPT_DIR, "..", "html", "data.js"))
 
-prefix = "const DATA = "
-start = text.find(prefix) + len(prefix)
-end = text.find(";\n", start)
-data = json.loads(text[start:end])
+if os.path.exists(DATA_JS_PATH):
+    with open(DATA_JS_PATH, "r", encoding="utf-8") as f:
+        text = f.read()
+    prefix = "window.DATA = "
+    start = text.find(prefix) + len(prefix)
+    end = text.find(";\nwindow.FILTER_METADATA", start)
+    if end == -1:
+        end = text.find(";\n", start)
+    data = json.loads(text[start:end])
+else:
+    with open(HTML_PATH, "r", encoding="utf-8") as f:
+        text = f.read()
+    prefix = "const DATA = "
+    start = text.find(prefix) + len(prefix)
+    end = text.find(";\n", start)
+    data = json.loads(text[start:end])
+
+# Auto-bind pipelines if in seasons
+for k in data:
+    if not k.startswith("_"):
+        if "pipelines" not in data[k] and "seasons" in data[k]:
+            data[k]["pipelines"] = data[k]["seasons"].get("spring", list(data[k]["seasons"].values())[0])
 
 print("Scenes:", [k for k in data.keys() if not k.startswith("_")])
 benchmarks = data.get("_benchmarks", [])

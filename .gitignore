@@ -54,6 +54,8 @@ papers/
 
 # Giant pre-rendered HTML standalone bundles (>100MB, exceeds GitHub limit)
 index.html
+data.js
+*.data.js
 sar_advanced_comparison.html
 sar_visualization.html
 extracted_script.js

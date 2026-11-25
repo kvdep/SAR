@@ -7,10 +7,12 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Sentinel-1 SAR Анализатор: Научные полигоны и Сравнение фильтров</title>
-    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
-    <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
-    <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
+    <link rel="stylesheet" href="vendor/leaflet.css" onerror="this.onerror=null;this.href='https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';" />
+    <link rel="stylesheet" href="vendor/katex.min.css" onerror="this.onerror=null;this.href='https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css';" />
+    <script src="vendor/leaflet.js" onerror="this.onerror=null;this.src='https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';"></script>
+    <script src="vendor/katex.min.js" onerror="this.onerror=null;this.src='https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js';"></script>
+    <script src="vendor/auto-render.min.js" onerror="this.onerror=null;this.src='https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js';"></script>
+    <script src="vendor/marked.min.js" onerror="this.onerror=null;this.src='https://cdn.jsdelivr.net/npm/marked@14.1.2/lib/marked.umd.min.js';"></script>
     <style>
         * {
             box-sizing: border-box;
@@ -716,10 +718,38 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         </div>
     </div>
 
-    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="data.js"></script>
     <script>
-        const DATA = __DATA_JSON__;
-        window.FILTER_METADATA = __FILTER_METADATA_JSON__;
+        const DATA = window.DATA || __DATA_JSON__;
+        window.FILTER_METADATA = window.FILTER_METADATA || __FILTER_METADATA_JSON__;
+
+        if (!DATA || Object.keys(DATA).length === 0) {
+            document.body.innerHTML = `
+                <div style="padding: 40px; color: #ff5252; font-family: -apple-system, sans-serif; background: #121217; height: 100vh;">
+                    <h2>⚠️ Файл данных 'data.js' не загружен</h2>
+                    <p style="color: #e0e0e8; margin-top: 10px; font-size: 1rem;">
+                        Для работы анализатора необходимо, чтобы файл <b>data.js</b> находился в той же папке, что и <b>index.html</b>.
+                    </p>
+                    <p style="color: #9fa8da; margin-top: 10px; font-size: 0.9rem;">
+                        Запустите генерацию данных командой в консоли:<br>
+                        <code style="background: #1e1e28; padding: 6px 10px; border-radius: 4px; color: #00e676; display: inline-block; margin-top: 6px;">python build_full_benchmark.py</code><br>
+                        или запустите файл <b>generate_html.bat</b>.
+                    </p>
+                </div>
+            `;
+            throw new Error("data.js is required and missing");
+        }
+
+        // Автоматическая привязка pipelines для обратной совместимости
+        for (const k in DATA) {
+            if (!k.startsWith('_')) {
+                const sc = DATA[k];
+                if (!sc.pipelines && sc.seasons) {
+                    const defSeason = sc.seasons['spring'] ? 'spring' : Object.keys(sc.seasons)[0];
+                    sc.pipelines = sc.seasons[defSeason];
+                }
+            }
+        }
 
         const quadKeys = Object.keys(DATA).filter(k => !k.startsWith('_'));
         let currentMode = "gis";
@@ -855,6 +885,28 @@ HTML_TEMPLATE = """<!DOCTYPE html>
             zoom: DATA[currentQuad].zoom,
             zoomControl: true
         });
+
+        // Интерактивные контуры и границы всех 8 исследуемых полигонов SAR на глобальной карте
+        const scenePolygons = {};
+        for (const k of quadKeys) {
+            const sc = DATA[k];
+            if (sc && sc.bounds) {
+                const isCur = (k === currentQuad);
+                const poly = L.rectangle(sc.bounds, {
+                    color: isCur ? '#00e676' : '#3d5afe',
+                    weight: isCur ? 3 : 1.5,
+                    fillOpacity: isCur ? 0.12 : 0.05,
+                    dashArray: isCur ? null : '4, 4'
+                }).addTo(map);
+                poly.bindTooltip(`<b>${sc.title}</b><br>Кликните для перехода к полигону`, { sticky: true });
+                poly.on('click', () => {
+                    document.getElementById('quadrant-select').value = k;
+                    currentQuad = k;
+                    onQuadChange();
+                });
+                scenePolygons[k] = poly;
+            }
+        }
 
         function updateBasemapTileLayer() {
             if (baseTileLayer) {
@@ -1762,12 +1814,28 @@ HTML_TEMPLATE = """<!DOCTYPE html>
             updateLayers();
         }
 
+        function getPipeLayerUrl(pipe, layer) {
+            if (!pipe) return '';
+            if (layer === 'point_targets') {
+                const q = DATA[currentQuad];
+                const s = (q && q.seasons && q.seasons[currentSeason]) ? q.seasons[currentSeason] : null;
+                if (s && s._point_targets) return s._point_targets;
+            }
+            if (pipe.layers) {
+                if (pipe.layers[layer]) return pipe.layers[layer];
+                if (pipe.layers['rgb']) return pipe.layers['rgb'];
+                if (pipe.layers['vv']) return pipe.layers['vv'];
+                if (pipe.layers['vh']) return pipe.layers['vh'];
+            }
+            return '';
+        }
+
         function updateLayers() {
             const q = DATA[currentQuad];
             const currentPipelines = (q.seasons && q.seasons[currentSeason]) ? q.seasons[currentSeason] : q.pipelines;
             const pipeA = currentPipelines[currentPipeA] || currentPipelines[Object.keys(currentPipelines)[0]];
 
-            let urlA = pipeA.layers[currentLayer] || pipeA.layers['rgb'];
+            let urlA = getPipeLayerUrl(pipeA, currentLayer);
 
             let urlB = "";
             let labelB = "";
@@ -1777,7 +1845,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
                 urlB = customBImageUrl;
                 labelB = (bMode === 'custom') ? ("Каскад: " + customStages.map(s => s.op).join(' → ')) : (pipeB.name.includes('.') ? pipeB.name.split('.').slice(1).join('.').trim() : pipeB.name);
             } else {
-                urlB = pipeB.layers[currentLayer] || pipeB.layers['rgb'];
+                urlB = getPipeLayerUrl(pipeB, currentLayer);
                 labelB = pipeB.name.includes('.') ? pipeB.name.split('.').slice(1).join('.').trim() : pipeB.name;
             }
 
@@ -2039,7 +2107,34 @@ HTML_TEMPLATE = """<!DOCTYPE html>
 
         function onQuadChange() {
             const q = DATA[currentQuad];
-            document.getElementById('quadrant-desc').innerText = q.desc;
+            
+            // Подсветка активного полигона на карте
+            for (const k in scenePolygons) {
+                if (scenePolygons[k]) {
+                    const isCur = (k === currentQuad);
+                    scenePolygons[k].setStyle({
+                        color: isCur ? '#00e676' : '#3d5afe',
+                        weight: isCur ? 3 : 1.5,
+                        fillOpacity: isCur ? 0.12 : 0.05,
+                        dashArray: isCur ? null : '4, 4'
+                    });
+                }
+            }
+
+            const qDescEl = document.getElementById('quadrant-desc');
+            if (qDescEl) {
+                qDescEl.innerHTML = (typeof marked !== 'undefined' && marked.parse) ? marked.parse(q.desc) : q.desc;
+                if (typeof renderMathInElement === 'function') {
+                    renderMathInElement(qDescEl, {
+                        delimiters: [
+                            {left: '$$', right: '$$', display: true},
+                            {left: '$', right: '$', display: false}
+                        ],
+                        throwOnError: false
+                    });
+                }
+            }
+
             map.flyTo(q.center, q.zoom, { duration: 1.0 });
             populateSeasonSelect();
             populatePipeSelects();
@@ -2188,8 +2283,20 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         function updateBenchView() {
             const b = DATA._benchmarks.find(item => item.id === currentBenchId) || DATA._benchmarks[0];
             document.getElementById('bench-title-text').innerText = b.title;
-            document.getElementById('bench-paper-tag').innerText = b.paper;
-            document.getElementById('bench-paper-desc').innerText = b.desc;
+            document.getElementById('bench-paper-tag').innerText = b.paper_name || b.paper || '';
+            const bDescEl = document.getElementById('bench-paper-desc');
+            if (bDescEl) {
+                bDescEl.innerHTML = (typeof marked !== 'undefined' && marked.parse) ? marked.parse(b.desc) : b.desc;
+                if (typeof renderMathInElement === 'function') {
+                    renderMathInElement(bDescEl, {
+                        delimiters: [
+                            {left: '$$', right: '$$', display: true},
+                            {left: '$', right: '$', display: false}
+                        ],
+                        throwOnError: false
+                    });
+                }
+            }
             document.getElementById('bench-strip-img').src = b.strip_img;
 
             const pairKeys = Object.keys(b.pairs);
@@ -2320,15 +2427,21 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         renderCustomStages();
         renderBenchCustomStages();
 
-        document.addEventListener("DOMContentLoaded", function() {
-            renderMathInElement(document.body, {
-                delimiters: [
-                    {left: '$$', right: '$$', display: true},
-                    {left: '$', right: '$', display: false}
-                ],
-                throwOnError: false
-            });
-        });
+        function triggerMathRender() {
+            if (typeof renderMathInElement === 'function') {
+                renderMathInElement(document.body, {
+                    delimiters: [
+                        {left: '$$', right: '$$', display: true},
+                        {left: '$', right: '$', display: false}
+                    ],
+                    throwOnError: false
+                });
+            }
+        }
+        triggerMathRender();
+        document.addEventListener("DOMContentLoaded", triggerMathRender);
+        window.addEventListener("load", triggerMathRender);
+        setTimeout(triggerMathRender, 300);
     </script>
 </body>
 </html>

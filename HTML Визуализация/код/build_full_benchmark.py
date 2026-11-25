@@ -40,6 +40,7 @@ try:
     )
     from .html_template import HTML_TEMPLATE
     import filters_suite
+    import filters_proposed
 except ImportError:
     from config import (
         ROOT_DIR, DATA_DIR, DATA_CACHE_DIR, PAPER_DIR, WEIGHTS_DIR,
@@ -53,6 +54,7 @@ except ImportError:
     )
     from html_template import HTML_TEMPLATE
     import filters_suite
+    import filters_proposed
 
 sys.stdout.reconfigure(encoding='utf-8')
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -218,18 +220,41 @@ def main():
                 if alt_seasons:
                     ref2_vv = s_data[f"{alt_seasons[0]}_vv"]
 
+            # Приведение многовременного стека к пространственному размеру текущего среза
+            H_curr, W_curr = vv_raw.shape
+            cur_stack_vv = []
+            cur_stack_vh = []
+            for im_v, im_h in zip(stack_vv, stack_vh):
+                arr_v = im_v
+                arr_h = im_h
+                if arr_v.shape != (H_curr, W_curr):
+                    arr_v = np.array(Image.fromarray(arr_v).resize((W_curr, H_curr), Image.Resampling.BILINEAR))
+                    arr_h = np.array(Image.fromarray(arr_h).resize((W_curr, H_curr), Image.Resampling.BILINEAR))
+                cur_stack_vv.append(arr_v)
+                cur_stack_vh.append(arr_h)
+
+            if ref2_vv is not None and ref2_vv.shape != (H_curr, W_curr):
+                ref2_vv = np.array(Image.fromarray(ref2_vv).resize((W_curr, H_curr), Image.Resampling.BILINEAR))
+
             # Маска постоянных точечных отражателей сцены (I > mu + 4*sigma)
             mu_raw = float(np.mean(vv_raw))
             std_raw = float(np.std(vv_raw))
             pt_mask = (vv_raw > (mu_raw + 4.0 * std_raw)).astype(np.float32)
+
+            GIS_MAX_DIM = 384
+            GIS_QUALITY = 65
+
+            # Сохранение маски точечных отражателей 1 раз на срез (устранение 350+ дубликатов)
+            pt_mask_b64 = array_to_webp_base64(pt_mask, 0.0, 1.0, cmap_name="hot", quality=GIS_QUALITY, max_dim=GIS_MAX_DIM)
+            s_pipe_dict["_point_targets"] = pt_mask_b64
 
             # Запуск каждого зарегистрированного фильтра
             for p_id, spec in all_filters.items():
                 t0_exec = time.perf_counter()
                 out_vv, out_vh = spec.execute(
                     vv_raw, vh_raw,
-                    temporal_stack_vv=stack_vv,
-                    temporal_stack_vh=stack_vh
+                    temporal_stack_vv=cur_stack_vv,
+                    temporal_stack_vh=cur_stack_vh
                 )
                 t1_exec = time.perf_counter()
                 exec_time_ms = (t1_exec - t0_exec) * 1000.0
@@ -248,18 +273,27 @@ def main():
                 )
                 m["time_ms"] = round(exec_time_ms, 2)
 
+                if t_key == "spring":
+                    layers_dict = {
+                        "vv": array_to_webp_base64(vv_db, -25.0, 0.0, quality=GIS_QUALITY, max_dim=GIS_MAX_DIM),
+                        "vh": array_to_webp_base64(vh_db, -32.0, -8.0, quality=GIS_QUALITY, max_dim=GIS_MAX_DIM),
+                        "ratio": array_to_webp_base64(ratio_db, 0.0, 20.0, cmap_name="viridis", quality=GIS_QUALITY, max_dim=GIS_MAX_DIM),
+                        "rgb": rgb_composite_webp_base64(vv_db, vh_db, ratio_db, quality=GIS_QUALITY, max_dim=GIS_MAX_DIM),
+                        "res_ratio": array_to_webp_base64(res_ratio, 0.0, 2.5, cmap_name="coolwarm", quality=GIS_QUALITY, max_dim=GIS_MAX_DIM),
+                        "res_db": array_to_webp_base64(res_db, -6.0, 6.0, cmap_name="bwr", quality=GIS_QUALITY, max_dim=GIS_MAX_DIM),
+                    }
+                else:
+                    layers_dict = {
+                        "vv": array_to_webp_base64(vv_db, -25.0, 0.0, quality=GIS_QUALITY, max_dim=GIS_MAX_DIM),
+                        "vh": array_to_webp_base64(vh_db, -32.0, -8.0, quality=GIS_QUALITY, max_dim=GIS_MAX_DIM),
+                        "ratio": array_to_webp_base64(ratio_db, 0.0, 20.0, cmap_name="viridis", quality=GIS_QUALITY, max_dim=GIS_MAX_DIM),
+                        "rgb": rgb_composite_webp_base64(vv_db, vh_db, ratio_db, quality=GIS_QUALITY, max_dim=GIS_MAX_DIM),
+                    }
+
                 s_pipe_dict[p_id] = {
                     "name": spec.name,
                     "metrics": m,
-                    "layers": {
-                        "vv": array_to_webp_base64(vv_db, -25.0, 0.0, quality=WEBP_QUALITY),
-                        "vh": array_to_webp_base64(vh_db, -32.0, -8.0, quality=WEBP_QUALITY),
-                        "ratio": array_to_webp_base64(ratio_db, 0.0, 20.0, cmap_name="viridis", quality=WEBP_QUALITY),
-                        "rgb": rgb_composite_webp_base64(vv_db, vh_db, ratio_db, quality=WEBP_QUALITY),
-                        "res_ratio": array_to_webp_base64(res_ratio, 0.0, 2.5, cmap_name="coolwarm", quality=WEBP_QUALITY),
-                        "res_db": array_to_webp_base64(res_db, -6.0, 6.0, cmap_name="bwr", quality=WEBP_QUALITY),
-                        "point_targets": array_to_webp_base64(pt_mask, 0.0, 1.0, cmap_name="hot", quality=WEBP_QUALITY),
-                    }
+                    "layers": layers_dict
                 }
 
             # Добавление эталона Ground Truth если доступен
@@ -276,13 +310,12 @@ def main():
                     "name": "17. GEE Multi-Temporal Ground Truth (Эталон)",
                     "metrics": m_gt,
                     "layers": {
-                        "vv": array_to_webp_base64(gt_vv_db, -25.0, 0.0, quality=WEBP_QUALITY),
-                        "vh": array_to_webp_base64(gt_vh_db, -32.0, -8.0, quality=WEBP_QUALITY),
-                        "ratio": array_to_webp_base64(gt_ratio_db, 0.0, 20.0, cmap_name="viridis", quality=WEBP_QUALITY),
-                        "rgb": rgb_composite_webp_base64(gt_vv_db, gt_vh_db, gt_ratio_db, quality=WEBP_QUALITY),
-                        "res_ratio": array_to_webp_base64(gt_res, 0.0, 2.5, cmap_name="coolwarm", quality=WEBP_QUALITY),
-                        "res_db": array_to_webp_base64(gt_res_db, -6.0, 6.0, cmap_name="bwr", quality=WEBP_QUALITY),
-                        "point_targets": array_to_webp_base64(pt_mask, 0.0, 1.0, cmap_name="hot", quality=WEBP_QUALITY),
+                        "vv": array_to_webp_base64(gt_vv_db, -25.0, 0.0, quality=GIS_QUALITY, max_dim=GIS_MAX_DIM),
+                        "vh": array_to_webp_base64(gt_vh_db, -32.0, -8.0, quality=GIS_QUALITY, max_dim=GIS_MAX_DIM),
+                        "ratio": array_to_webp_base64(gt_ratio_db, 0.0, 20.0, cmap_name="viridis", quality=GIS_QUALITY, max_dim=GIS_MAX_DIM),
+                        "rgb": rgb_composite_webp_base64(gt_vv_db, gt_vh_db, gt_ratio_db, quality=GIS_QUALITY, max_dim=GIS_MAX_DIM),
+                        "res_ratio": array_to_webp_base64(gt_res, 0.0, 2.5, cmap_name="coolwarm", quality=GIS_QUALITY, max_dim=GIS_MAX_DIM),
+                        "res_db": array_to_webp_base64(gt_res_db, -6.0, 6.0, cmap_name="bwr", quality=GIS_QUALITY, max_dim=GIS_MAX_DIM),
                     }
                 }
 
@@ -290,7 +323,6 @@ def main():
 
         # Координатные границы Leaflet: [[lat_min, lon_min], [lat_max, lon_max]]
         leaflet_bounds = [[sc.bbox[1], sc.bbox[0]], [sc.bbox[3], sc.bbox[2]]]
-        default_temporal = "spring" if "spring" in seasons_dict else list(seasons_dict.keys())[0]
 
         app_data[key] = {
             "title": sc.title,
@@ -299,10 +331,9 @@ def main():
             "zoom": sc.zoom,
             "bounds": leaflet_bounds,
             "shape": list(vv_raw.shape),
-            "pipelines": seasons_dict[default_temporal],
             "seasons": seasons_dict,
         }
-        print(f"  [ГОТОВО] Полигон {key}: {len(seasons_dict[default_temporal])} фильтров x {len(seasons_dict)} срезов.")
+        print(f"  [ГОТОВО] Полигон {key}: {len(seasons_dict['spring'])} фильтров x {len(seasons_dict)} срезов.")
 
     # 2. Обработка эталонов статей (arXiv)
     print("\n[ИНФОРМАЦИЯ] Обработка эталонных тестовых случаев из научных статей...")
@@ -373,20 +404,30 @@ def main():
     filter_meta = FilterRegistry.get_metadata()
     filter_meta_json = json.dumps(filter_meta, ensure_ascii=False)
 
-    print("[ИНФОРМАЦИЯ] Внедрение данных в HTML_TEMPLATE...")
-    html_content = HTML_TEMPLATE.replace("__DATA_JSON__", data_json)
-    html_content = html_content.replace("__FILTER_METADATA_JSON__", filter_meta_json)
+    os.makedirs(HTML_DIR, exist_ok=True)
+    data_js_path = os.path.join(HTML_DIR, "data.js")
+    print(f"[ИНФОРМАЦИЯ] Запись данных в внешний скрипт: {data_js_path}...")
+    with open(data_js_path, "w", encoding="utf-8") as f:
+        f.write("window.DATA = " + data_json + ";\n")
+        f.write("window.FILTER_METADATA = " + filter_meta_json + ";\n")
+    sz_js = os.path.getsize(data_js_path)
+    print(f"       -> Размер data.js: {sz_js:,} байт ({sz_js / (1024*1024):.2f} MB)")
+
+    print("[ИНФОРМАЦИЯ] Формирование канонического index.html...")
+    html_content = HTML_TEMPLATE.replace("__DATA_JSON__", "null")
+    html_content = html_content.replace("__FILTER_METADATA_JSON__", "null")
 
     # 4. Сохранение единственного канонического файла index.html
-    os.makedirs(HTML_DIR, exist_ok=True)
     canonical_output = OUTPUT_HTML_PATHS[0]
     with open(canonical_output, "w", encoding="utf-8") as f:
         f.write(html_content)
 
+    sz_html = os.path.getsize(canonical_output)
     print(f"\n[УСПЕХ] Сгенерирован канонический HTML-файл:")
     print(f"       -> {canonical_output}")
-    print(f"       -> Размер: {os.path.getsize(canonical_output):,} байт")
-    print(f"[УСПЕХ] Дубликаты исключены. В репозитории поддерживается строго 1 канонический HTML.")
+    print(f"       -> Размер index.html: {sz_html:,} байт ({sz_html / 1024:.1f} KB)")
+    print(f"       -> Данные вынесены в data.js ({sz_js / (1024*1024):.2f} MB), лимит V8 (512 МБ) не превышен.")
+    print(f"[УСПЕХ] Дубликаты исключены. Все библиотеки Leaflet, KaTeX, Marked подключены локально из vendor/ с CDN-фоллбэком.")
 
 
 if __name__ == "__main__":

@@ -255,10 +255,10 @@ def compute_metrics(
         var_y = float(np.var(filt_c))
         cov_xy = float(np.mean((gt_c - mu_x) * (filt_c - mu_y)))
 
-        c1 = (0.01 * max_val) ** 2
-        c2 = (0.03 * max_val) ** 2
-        ssim = float(((2 * mu_x * mu_y + c1) * (2 * cov_xy + c2)) /
-                     ((mu_x ** 2 + mu_y ** 2 + c1) * (var_x + var_y + c2)))
+        c_ssim1 = (0.01 * max_val) ** 2
+        c_ssim2 = (0.03 * max_val) ** 2
+        ssim = float(((2 * mu_x * mu_y + c_ssim1) * (2 * cov_xy + c_ssim2)) /
+                     ((mu_x ** 2 + mu_y ** 2 + c_ssim1) * (var_x + var_y + c_ssim2)))
 
         res["psnr"] = round(psnr, 2)
         res["ssim"] = round(ssim, 3)
@@ -344,7 +344,8 @@ def array_to_webp_base64(
     vmin: float,
     vmax: float,
     cmap_name: str = "gray",
-    quality: int = WEBP_QUALITY
+    quality: int = WEBP_QUALITY,
+    max_dim: Optional[int] = None
 ) -> str:
     """Кодирует двумерный массив в base64 строку формата WebP с заданным качеством."""
     norm = np.clip((arr - vmin) / max(vmax - vmin, 1e-6), 0.0, 1.0)
@@ -357,6 +358,13 @@ def array_to_webp_base64(
         u8 = (rgba * 255.0).astype(np.uint8)
         img = Image.fromarray(u8, mode="RGBA")
 
+    if max_dim is not None:
+        w, h = img.size
+        if max(w, h) > max_dim:
+            scale = max_dim / float(max(w, h))
+            nw, nh = max(1, int(round(w * scale))), max(1, int(round(h * scale)))
+            img = img.resize((nw, nh), Image.Resampling.BILINEAR)
+
     buf = io.BytesIO()
     img.save(buf, format="WEBP", quality=quality)
     return "data:image/webp;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
@@ -366,7 +374,8 @@ def rgb_composite_webp_base64(
     vv_db: np.ndarray,
     vh_db: np.ndarray,
     ratio_db: np.ndarray,
-    quality: int = WEBP_QUALITY
+    quality: int = WEBP_QUALITY,
+    max_dim: Optional[int] = None
 ) -> str:
     """Формирует калиброванный псевдоцветной трехканальный композит SAR: R=VV, G=VH, B=|VV-VH|."""
     r = np.clip((vv_db - (-18.0)) / (-2.0 - (-18.0)), 0.0, 1.0)
@@ -376,6 +385,13 @@ def rgb_composite_webp_base64(
     rgb = np.stack([np.nan_to_num(r), np.nan_to_num(g), np.nan_to_num(b)], axis=-1)
     u8 = (rgb * 255.0).astype(np.uint8)
     img = Image.fromarray(u8, mode="RGB")
+
+    if max_dim is not None:
+        w, h = img.size
+        if max(w, h) > max_dim:
+            scale = max_dim / float(max(w, h))
+            nw, nh = max(1, int(round(w * scale))), max(1, int(round(h * scale)))
+            img = img.resize((nw, nh), Image.Resampling.BILINEAR)
 
     buf = io.BytesIO()
     img.save(buf, format="WEBP", quality=quality)

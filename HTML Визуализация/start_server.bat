@@ -28,7 +28,7 @@ echo [ИНФОРМАЦИЯ] Используемый Python: %PY_CMD%
 echo [ИНФОРМАЦИЯ] Рабочий каталог: %CD%
 
 REM Автоматическое открытие страницы визуализации в браузере через 2 секунды
-start /b cmd /c "timeout /t 2 /nobreak >nul && start http://localhost:8080/html/index.html"
+start /b cmd /c "timeout /t 2 /nobreak >nul && start http://localhost:8080/index.html"
 
 REM Запуск HTTP сервера инференса нейросетей
 "%PY_CMD%" "код\sar_server.py" 8080
