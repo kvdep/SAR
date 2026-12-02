@@ -127,6 +127,7 @@ def main():
         ssis = [all_scenes_data[s][fid]["ssi"] for s in scenes if fid in all_scenes_data[s]]
         smpis = [all_scenes_data[s][fid]["smpi"] for s in scenes if fid in all_scenes_data[s]]
         r_vars = [all_scenes_data[s][fid]["ratio_var"] for s in scenes if fid in all_scenes_data[s]]
+        morans = [all_scenes_data[s][fid]["moran_i"] for s in scenes if fid in all_scenes_data[s]]
         
         # Ground Truth метрики (по 3 сценам с GT: benevento, rome, serre_poncon)
         psnrs = [all_scenes_data[s][fid]["psnr"] for s in ["benevento", "rome", "serre_poncon"] if fid in all_scenes_data[s] and "psnr" in all_scenes_data[s][fid]]
@@ -156,6 +157,7 @@ def main():
             "ssi": float(np.mean(ssis)),
             "smpi": float(np.mean(smpis)),
             "ratio_var": float(np.mean(r_vars)),
+            "moran_i": float(np.mean(morans)),
             "psnr": float(np.mean(psnrs)) if psnrs else None,
             "ssim": float(np.mean(ssims)) if ssims else None,
         }

@@ -1977,6 +1977,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
                 { key: 'epi', name: 'EPI (Границы)', group: 'classic', format: v => typeof v === 'number' ? v.toFixed(3) : (v || '-') },
                 { key: 'bias_db', name: 'Bias (дБ)', group: 'classic', format: v => typeof v === 'number' ? v.toFixed(3) : (v || '-') },
                 { key: 'ratio_var', name: 'Var(r) (→ 0.227)', group: 'classic', format: v => typeof v === 'number' ? v.toFixed(3) : (v || '-') },
+                { key: 'moran_i', name: "Moran's I (→ 0.0)", group: 'classic', format: v => typeof v === 'number' ? v.toFixed(4) : (v || '-') },
                 { key: 'ssi', name: 'SSI (< 1.0)', group: 'classic', format: v => typeof v === 'number' ? v.toFixed(3) : (v || '-') },
                 { key: 'smpi', name: 'SMPI (Качество)', group: 'classic', format: v => typeof v === 'number' ? v.toFixed(3) : (v || '-') },
                 { key: 'psnr', name: 'PSNR vs GT (дБ)', group: 'classic', format: v => typeof v === 'number' ? v.toFixed(2) : (v || '-') },

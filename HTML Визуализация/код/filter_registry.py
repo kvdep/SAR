@@ -164,6 +164,26 @@ def compute_autocorr_lag1(arr: np.ndarray) -> float:
     return float(np.mean((y1 - m1) * (y2 - m2)) / (s1 * s2))
 
 
+def compute_morans_i(arr: np.ndarray) -> float:
+    """Вычисляет глобальный индекс пространственной автокорреляции Морана I для 4-связной решетки."""
+    H, W = arr.shape
+    N = H * W
+    if N < 4:
+        return 0.0
+    z = arr.astype(np.float64) - float(np.mean(arr))
+    denom = float(np.sum(z * z))
+    if denom < 1e-12:
+        return 0.0
+    # 4-связность (горизонтальные и вертикальные соседи, симметричная матрица весов)
+    horiz = float(np.sum(z[:, :-1] * z[:, 1:]))
+    vert = float(np.sum(z[:-1, :] * z[1:, :]))
+    num = 2.0 * (horiz + vert)
+    s0 = 2.0 * (H * (W - 1) + (H - 1) * W)
+    if s0 <= 0:
+        return 0.0
+    return float((N / s0) * (num / denom))
+
+
 # -----------------------------------------------------------------------------
 # 3. ВЫЧИСЛЕНИЕ ВЕКТОРА МЕТРИК КАЧЕСТВА SAR (СТАРЫЕ + СУДЬИ)
 # -----------------------------------------------------------------------------
@@ -228,9 +248,10 @@ def compute_metrics(
     q = 1.0 + abs(mean_raw - mean_filt)
     smpi = float(q * np.var(filt_c) / max(np.var(raw_c), 1e-10))
 
-    # 1.5. Дисперсия растра отношения r = I / I_hat
+    # 1.5. Дисперсия и индекс Морана I растра отношения r = I / I_hat
     ratio = raw_c / filt_c
     ratio_var = float(np.var(ratio))
+    moran_i = compute_morans_i(ratio)
 
     res: Dict[str, Any] = {
         "enl": round(enl, 2),
@@ -239,6 +260,7 @@ def compute_metrics(
         "ssi": round(ssi, 3),
         "smpi": round(smpi, 3),
         "ratio_var": round(min(ratio_var, 999999.0), 3),
+        "moran_i": round(moran_i, 4),
         "time_ms": 0.0,
     }
 

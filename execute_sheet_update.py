@@ -17,14 +17,14 @@ KEY_FILE = r"D:\ПРОФ\ВУЗ\ВТСК\ОМЕЛА GIT\src\parsers\dem_model\ke
 SPREADSHEET_ID = "1YEs-cI4B9psDM4BgwuNZ_6riWJSGwavIZfLXkDCa6ak"
 
 SCENE_TITLES = {
-    "benevento": "Беневенто (Эталон GEE GT)",
-    "rome": "Рим (Плотная застройка)",
-    "serre_poncon": "Сер-Понсон (Водохранилище)",
-    "forest": "Лес (Тверская область)",
-    "city": "Город (Москва СЗАО)",
-    "water": "Вода (Черное море)",
-    "desert": "Полупустыня (Астрахань)",
-    "mountain": "Эльбрус (Высокогорье)",
+    "benevento": "Холмы и агроландшафт — Беневенто (GT)",
+    "rome": "Плотная застройка — Рим (GT)",
+    "serre_poncon": "Водохранилище и Альпы — Сер-Понсон (GT)",
+    "forest": "Бореальный лес — Тверская область",
+    "city": "Мегаполис и река — Москва СЗАО",
+    "water": "Морская акватория — Черное море",
+    "desert": "Полупустыня — Астраханская область",
+    "mountain": "Высокогорный рельеф — Эльбрус",
 }
 
 def prepare_rows(results_dict: dict, ranking_key: str = "judge2_mse_ln"):
@@ -45,6 +45,7 @@ def prepare_rows(results_dict: dict, ranking_key: str = "judge2_mse_ln"):
         "SSI",
         "SMPI",
         "Var(r)",
+        "Moran's I",
         "PSNR (дБ)",
         "SSIM",
     ]
@@ -76,6 +77,7 @@ def prepare_rows(results_dict: dict, ranking_key: str = "judge2_mse_ln"):
             round(float(m.get("ssi", 0.0)), 3),
             round(float(m.get("smpi", 0.0)), 3),
             round(float(min(m.get("ratio_var", 0.0), 999999.0)), 3),
+            round(float(m.get("moran_i", 0.0)), 4),
             round(float(m["psnr"]), 2) if m.get("psnr") is not None else "-",
             round(float(m["ssim"]), 3) if m.get("ssim") is not None else "-",
         ]
@@ -279,8 +281,9 @@ def apply_formatting(sh, ws, num_rows: int, num_cols: int):
     add_grad_rule(12, min_is_good=False, midpoint_zero=True)# Bias (дБ)
     add_grad_rule(13, min_is_good=True)                    # SSI
     add_grad_rule(14, min_is_good=True)                    # SMPI
-    add_grad_rule(16, min_is_good=False)                   # PSNR
-    add_grad_rule(17, min_is_good=False)                   # SSIM
+    add_grad_rule(16, min_is_good=False, midpoint_zero=True)# Moran's I (0 = идеал)
+    add_grad_rule(17, min_is_good=False)                   # PSNR
+    add_grad_rule(18, min_is_good=False)                   # SSIM
 
     # Автоподбор ширины колонок в конце
     requests.append({
@@ -344,7 +347,64 @@ def main():
         print(f"Записано {len(rows_sc)} строк в '{ws_sc.title}'.")
         apply_formatting(sh, ws_sc, len(rows_sc), len(rows_sc[0]))
 
-    # 3. Экспорт в локальный Excel файл Таблица_оценки_методов_SAR.xlsx
+    # 3. Отдельный лист: Методика расчета метрик
+    from metrics_methodology import get_methodology_rows
+    meth_title = "Методика расчета метрик"
+    rows_meth = get_methodology_rows()
+    excel_sheets[meth_title] = rows_meth
+
+    if meth_title in existing_sheets:
+        ws_meth = existing_sheets[meth_title]
+    else:
+        ws_meth = sh.add_worksheet(title=meth_title, rows=len(rows_meth) + 10, cols=6)
+        existing_sheets[meth_title] = ws_meth
+    ws_meth.clear()
+    ws_meth.update(rows_meth, value_input_option="USER_ENTERED")
+    sh.batch_update({
+        "requests": [
+            {
+                "updateSheetProperties": {
+                    "properties": {"sheetId": ws_meth.id, "gridProperties": {"frozenRowCount": 1}},
+                    "fields": "gridProperties.frozenRowCount"
+                }
+            },
+            {
+                "repeatCell": {
+                    "range": {"sheetId": ws_meth.id, "startRowIndex": 0, "endRowIndex": 1, "startColumnIndex": 0, "endColumnIndex": 4},
+                    "cell": {
+                        "userEnteredFormat": {
+                            "backgroundColor": {"red": 0.11, "green": 0.22, "blue": 0.35},
+                            "textFormat": {"foregroundColor": {"red": 1.0, "green": 1.0, "blue": 1.0}, "bold": True, "fontSize": 10},
+                            "horizontalAlignment": "CENTER", "verticalAlignment": "MIDDLE", "wrapStrategy": "WRAP"
+                        }
+                    },
+                    "fields": "userEnteredFormat(backgroundColor,textFormat,horizontalAlignment,verticalAlignment,wrapStrategy)"
+                }
+            },
+            {
+                "repeatCell": {
+                    "range": {"sheetId": ws_meth.id, "startRowIndex": 1, "endRowIndex": len(rows_meth), "startColumnIndex": 0, "endColumnIndex": 4},
+                    "cell": {"userEnteredFormat": {"verticalAlignment": "TOP", "wrapStrategy": "WRAP", "textFormat": {"fontSize": 9}}},
+                    "fields": "userEnteredFormat(verticalAlignment,wrapStrategy,textFormat)"
+                }
+            },
+            {
+                "updateDimensionProperties": {
+                    "range": {"sheetId": ws_meth.id, "dimension": "COLUMNS", "startIndex": 0, "endIndex": 1},
+                    "properties": {"pixelSize": 180}, "fields": "pixelSize"
+                }
+            },
+            {
+                "updateDimensionProperties": {
+                    "range": {"sheetId": ws_meth.id, "dimension": "COLUMNS", "startIndex": 1, "endIndex": 4},
+                    "properties": {"pixelSize": 360}, "fields": "pixelSize"
+                }
+            }
+        ]
+    })
+    print(f"Записано {len(rows_meth)} строк в '{ws_meth.title}'.")
+
+    # 4. Экспорт в локальный Excel файл Таблица_оценки_методов_SAR.xlsx
     excel_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "Таблица_оценки_методов_SAR.xlsx")
     try:
         import pandas as pd
