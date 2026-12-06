@@ -1,0 +1,40 @@
+import os
+import sys
+import unittest
+
+CODE_DIR = os.path.join(
+    os.path.dirname(os.path.dirname(__file__)), "HTML Визуализация", "код"
+)
+EXPERIMENT_DIR = os.path.join(CODE_DIR, "experiments")
+sys.path.insert(0, CODE_DIR)
+sys.path.insert(0, EXPERIMENT_DIR)
+import run_filter_ablation
+
+
+class MerlinSourceValidationTests(unittest.TestCase):
+    def _complete_rows(self):
+        return [
+            {"scene_id": scene_id, "run_id": "source-1", "git_commit": "abc123"}
+            for scene_id in run_filter_ablation.SCENE_IDS
+            for _ in range(
+                len(run_filter_ablation.MERLIN_SMALL_PATCHES)
+                + len(run_filter_ablation.MERLIN_FULL_PATCHES)
+                + len(run_filter_ablation.MERLIN_OVERLAPS)
+            )
+        ]
+
+    def test_complete_source_rows_keep_original_provenance(self):
+        metadata = run_filter_ablation._validate_merlin_source_rows(self._complete_rows())
+        self.assertEqual(metadata, {"run_id": "source-1", "git_commit": "abc123"})
+
+    def test_incomplete_or_mixed_source_rows_are_rejected(self):
+        rows = self._complete_rows()
+        with self.assertRaises(ValueError):
+            run_filter_ablation._validate_merlin_source_rows(rows[:-1])
+        rows[-1]["git_commit"] = "different"
+        with self.assertRaises(ValueError):
+            run_filter_ablation._validate_merlin_source_rows(rows)
+
+
+if __name__ == "__main__":
+    unittest.main()

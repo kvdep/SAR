@@ -159,6 +159,23 @@ def _same_metric_values(left: Mapping[str, Any], right: Mapping[str, Any]) -> bo
     return all(left.get(key) == right.get(key) for key in METRIC_COLUMNS)
 
 
+def _validate_merlin_source_rows(rows: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
+    """Проверяет полноту и единую provenance-пару перенесённых MERLIN CSV-строк."""
+    expected_rows_per_scene = len(MERLIN_SMALL_PATCHES) + len(MERLIN_FULL_PATCHES) + len(MERLIN_OVERLAPS)
+    rows_per_scene: Dict[str, int] = defaultdict(int)
+    for row in rows:
+        rows_per_scene[str(row.get("scene_id", ""))] += 1
+    if set(rows_per_scene) != set(SCENE_IDS) or any(
+        rows_per_scene[scene_id] != expected_rows_per_scene for scene_id in SCENE_IDS
+    ):
+        raise ValueError("MERLIN source CSV не содержит полный набор конфигураций на каждой сцене")
+    run_ids = {row.get("run_id") for row in rows}
+    commits = {row.get("git_commit") for row in rows}
+    if len(run_ids) != 1 or None in run_ids or len(commits) != 1 or None in commits:
+        raise ValueError("MERLIN source CSV содержит неполную или смешанную provenance")
+    return {"run_id": next(iter(run_ids)), "git_commit": next(iter(commits))}
+
+
 def _summarize(rows: Sequence[Mapping[str, Any]], group_keys: Sequence[str]) -> List[Dict[str, Any]]:
     groups: Dict[Tuple[Any, ...], List[Mapping[str, Any]]] = defaultdict(list)
     for row in rows:
@@ -374,16 +391,14 @@ def main() -> None:
                 if not os.path.isfile(source_path):
                     raise FileNotFoundError(f"Нет готового MERLIN CSV для переноса: {source_path}")
                 shutil.copy2(source_path, os.path.join(output_dir, filename))
-            source_manifest = os.path.join(os.path.dirname(source_dir), "latest_run.json")
             manifest["merlin_source_dir"] = os.path.relpath(source_dir, PROJECT_DIR)
-            if os.path.isfile(source_manifest):
-                with open(source_manifest, "r", encoding="utf-8") as handle:
-                    source_metadata = json.load(handle)
-                manifest["merlin_source_run_id"] = source_metadata.get("run_id")
-                manifest["merlin_source_git_commit"] = source_metadata.get("git_commit")
+            with open(os.path.join(output_dir, "merlin_detail.csv"), encoding="utf-8-sig", newline="") as handle:
+                source_rows = list(csv.DictReader(handle))
+            source_metadata = _validate_merlin_source_rows(source_rows)
+            manifest["merlin_source_run_id"] = source_metadata.get("run_id")
+            manifest["merlin_source_git_commit"] = source_metadata.get("git_commit")
             print(f"Перенесены исходные MERLIN CSV: {manifest.get('merlin_source_run_id', source_dir)}", flush=True)
-            with open(os.path.join(output_dir, "merlin_detail.csv"), encoding="utf-8-sig") as handle:
-                manifest["merlin_rows"] = sum(1 for _ in handle) - 1
+            manifest["merlin_rows"] = len(source_rows)
         else:
             merlin_rows = run_merlin_ablation(output_dir, run_id, commit, device_name)
             manifest["merlin_rows"] = len(merlin_rows)
