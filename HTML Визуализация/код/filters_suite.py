@@ -448,49 +448,84 @@ def filter_joint_ftv(vv: np.ndarray, vh: np.ndarray, alpha: float = 1.25, K: int
 # 5. ГЛУБОКИЕ НЕЙРОСЕТЕВЫЕ МОДЕЛИ (DL)
 # -----------------------------------------------------------------------------
 
-def _run_dl_tiled(model: nn.Module, img: np.ndarray, patch_size: int = 256, overlap: int = 32) -> np.ndarray:
-    """Выполняет инференс нейросети методом перекрывающихся тайлов с весовым окном Ханна."""
+def _dl_tile_starts(length: int, patch_size: int, overlap: int) -> list[int]:
+    """Строит сетку с обязательным покрытием последней строки/колонки."""
+    step = patch_size - overlap
+    starts = list(range(0, length - patch_size + 1, step))
+    last = length - patch_size
+    if not starts or starts[-1] != last:
+        starts.append(last)
+    return starts
+
+
+def estimate_dl_tile_count(shape: tuple[int, int], patch_size: int, overlap: int) -> int:
+    """Возвращает точное число тайлов после отражённого дополнения изображения."""
+    height, width = map(int, shape)
+    patch_size, overlap = int(patch_size), int(overlap)
+    if patch_size < 1:
+        raise ValueError("patch_size должен быть >= 1")
+    if overlap < 0 or overlap >= patch_size:
+        raise ValueError("overlap должен быть в диапазоне [0, patch_size)")
+    return len(_dl_tile_starts(max(height, patch_size), patch_size, overlap)) * len(
+        _dl_tile_starts(max(width, patch_size), patch_size, overlap)
+    )
+
+
+def _run_dl_tiled(
+    model: nn.Module,
+    img: np.ndarray,
+    patch_size: int = 256,
+    overlap: int = 32,
+    max_tiles: int = 4096,
+) -> np.ndarray:
+    """Инференс по тайлам; kwargs управляют размером тайла и перекрытием."""
+    if isinstance(patch_size, bool) or int(patch_size) != patch_size or not 1 <= int(patch_size) <= 768:
+        raise ValueError("patch_size должен быть целым числом от 1 до 768; 1024x1024 почти исчерпывает видеопамять 8 GiB")
+    if isinstance(overlap, bool) or int(overlap) != overlap:
+        raise ValueError("overlap должен быть целым числом")
+    if int(overlap) < 0 or int(overlap) >= int(patch_size):
+        raise ValueError("overlap должен быть в диапазоне [0, patch_size)")
+    if isinstance(max_tiles, bool) or int(max_tiles) != max_tiles or int(max_tiles) < 1:
+        raise ValueError("max_tiles должен быть положительным целым числом")
     if model is None:
         return img.copy()
 
-    H, W = img.shape
-    v_min, v_max = float(np.min(img)), float(np.percentile(img, 99.5))
-    norm = np.clip((img - v_min) / max(v_max - v_min, 1e-6), 0.0, 1.0)
+    source = np.asarray(img, dtype=np.float32)
+    if source.ndim != 2 or min(source.shape) < 1:
+        raise ValueError("img должен быть непустым двумерным массивом")
+    height, width = source.shape
+    patch_size, overlap = int(patch_size), int(overlap)
+    tile_count = estimate_dl_tile_count(source.shape, patch_size, overlap)
+    if tile_count > int(max_tiles):
+        raise ValueError(
+            f"Сетка содержит {tile_count} тайлов, лимит max_tiles={int(max_tiles)}; "
+            "увеличьте patch_size, уменьшите overlap или задайте больший max_tiles."
+        )
+    v_min, v_max = float(np.min(source)), float(np.percentile(source, 99.5))
+    norm = np.clip((source - v_min) / max(v_max - v_min, 1e-6), 0.0, 1.0)
+    pad_h, pad_w = max(0, patch_size - height), max(0, patch_size - width)
+    pad_mode = "reflect" if min(height, width) > 1 else "edge"
+    padded = np.pad(norm, ((0, pad_h), (0, pad_w)), mode=pad_mode)
+    padded_h, padded_w = padded.shape
+    y_points = _dl_tile_starts(padded_h, patch_size, overlap)
+    x_points = _dl_tile_starts(padded_w, patch_size, overlap)
 
-    if H <= patch_size and W <= patch_size:
-        pad_h = (patch_size - H)
-        pad_w = (patch_size - W)
-        inp = np.pad(norm, ((0, pad_h), (0, pad_w)), mode='reflect')
-        t = torch.from_numpy(inp).float().unsqueeze(0).unsqueeze(0).to(device)
-        with torch.no_grad():
-            out = model(t).squeeze().cpu().numpy()
-        res = out[:H, :W]
-    else:
-        step = patch_size - overlap
-        y_points = list(range(0, H - patch_size + 1, step))
-        if y_points[-1] != H - patch_size:
-            y_points.append(H - patch_size)
-        x_points = list(range(0, W - patch_size + 1, step))
-        if x_points[-1] != W - patch_size:
-            x_points.append(W - patch_size)
-
-        accum = np.zeros((H, W), dtype=np.float32)
-        weight = np.zeros((H, W), dtype=np.float32)
-        hann_1d = np.hanning(patch_size)
-        hann_2d = np.outer(hann_1d, hann_1d) + 1e-4
+    accum = np.zeros((padded_h, padded_w), dtype=np.float32)
+    weight = np.zeros((padded_h, padded_w), dtype=np.float32)
+    hann_1d = np.hanning(patch_size).astype(np.float32)
+    hann_2d = np.outer(hann_1d, hann_1d) + np.float32(1e-4)
+    with torch.inference_mode():
 
         for y in y_points:
             for x in x_points:
-                crop = norm[y:y+patch_size, x:x+patch_size]
-                t = torch.from_numpy(crop).float().unsqueeze(0).unsqueeze(0).to(device)
-                with torch.no_grad():
-                    out = model(t).squeeze().cpu().numpy()
-                accum[y:y+patch_size, x:x+patch_size] += out * hann_2d
-                weight[y:y+patch_size, x:x+patch_size] += hann_2d
+                crop = np.ascontiguousarray(padded[y:y + patch_size, x:x + patch_size])
+                tensor = torch.from_numpy(crop).unsqueeze(0).unsqueeze(0).to(device)
+                output = model(tensor).squeeze(0).squeeze(0).cpu().numpy()
+                accum[y:y + patch_size, x:x + patch_size] += output * hann_2d
+                weight[y:y + patch_size, x:x + patch_size] += hann_2d
 
-        res = accum / np.maximum(weight, 1e-8)
-
-    denorm = res * (v_max - v_min) + v_min
+    result = accum[:height, :width] / np.maximum(weight[:height, :width], 1e-8)
+    denorm = result * (v_max - v_min) + v_min
     return np.maximum(denorm, 1e-8).astype(np.float32)
 
 
@@ -595,7 +630,13 @@ def filter_merlin_gammamle(vv: np.ndarray, vh: np.ndarray, **kwargs) -> Tuple[np
 )
 def filter_merlin_extremedeep(vv: np.ndarray, vh: np.ndarray, **kwargs) -> Tuple[np.ndarray, np.ndarray]:
     m = get_model("mer_extremedeep")
-    return _run_dl_tiled(m, vv), _run_dl_tiled(m, vh)
+    patch_size = kwargs.get("patch_size", 256)
+    overlap = kwargs.get("overlap", 32)
+    max_tiles = kwargs.get("max_tiles", 4096)
+    return (
+        _run_dl_tiled(m, vv, patch_size=patch_size, overlap=overlap, max_tiles=max_tiles),
+        _run_dl_tiled(m, vh, patch_size=patch_size, overlap=overlap, max_tiles=max_tiles),
+    )
 
 
 @register_filter(

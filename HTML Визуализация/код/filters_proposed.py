@@ -26,43 +26,75 @@ except ImportError:
 # 1. МНОГОВРЕМЕННОЙ ФИЛЬТР КВЕГАНА И Ю (QUEGAN & YU, 1998/2001)
 # -----------------------------------------------------------------------------
 
+def _validate_quegan_window(win: int) -> int:
+    """Проверяет нечётный положительный размер квадратного окна."""
+    if isinstance(win, bool) or int(win) != win or int(win) < 1 or int(win) % 2 == 0:
+        raise ValueError("win должен быть положительным нечётным целым числом")
+    return int(win)
+
+
 def _spatial_boxcar(img: np.ndarray, win: int = 7) -> np.ndarray:
-    """Локальное пространственное среднее <I> с окном win x win."""
-    k = np.ones((win, win), dtype=np.float64) / float(win * win)
-    return np.maximum(ndimage.convolve(img.astype(np.float64), k, mode="reflect"), 1e-8)
+    """Локальное среднее с отражёнными границами; uniform_filter не строит ядро win×win."""
+    win = _validate_quegan_window(win)
+    mean = ndimage.uniform_filter(img.astype(np.float64), size=win, mode="reflect")
+    return np.maximum(mean, 1e-8)
+
+
+def _select_temporal_indices(count: int, target_index: int, temporal_count: int) -> list[int]:
+    """Берёт target date и ближайшие даты; 0 означает весь стек."""
+    if count <= 0:
+        return []
+    if isinstance(target_index, bool) or int(target_index) != target_index or not 0 <= target_index < count:
+        raise ValueError(f"temporal_target_index должен быть в диапазоне [0, {count - 1}]")
+    if isinstance(temporal_count, bool) or int(temporal_count) != temporal_count or temporal_count < 0:
+        raise ValueError("temporal_count должен быть целым числом >= 0; 0 означает все доступные даты")
+    selected_count = count if int(temporal_count) == 0 else min(int(temporal_count), count)
+    nearest = sorted(range(count), key=lambda idx: (abs(idx - target_index), idx))[:selected_count]
+    return sorted(nearest)
 
 
 def _apply_quegan_yu_1ch(
     img_current: np.ndarray,
     temporal_stack: Optional[np.ndarray] = None,
-    win: int = 7
+    win: int = 7,
+    temporal_count: int = 0,
+    temporal_target_index: Optional[int] = None,
 ) -> np.ndarray:
     """Вычисляет многовременной фильтр Квегана-Ю для одного канала:
     I_hat_k = (<I_k> / M) * sum_{m=1}^M (I_m / <I_m>)
     где <I_m> - локальное пространственное среднее окна win x win.
     """
+    win = _validate_quegan_window(win)
     img_c = np.maximum(img_current.astype(np.float64), 1e-8)
+    if temporal_stack is None:
+        return img_c.astype(np.float32)
+
+    stack = np.asarray(temporal_stack)
+    if stack.ndim == 2:
+        stack = stack[np.newaxis, ...]
+    if stack.ndim != 3 or stack.shape[0] == 0:
+        raise ValueError("temporal_stack должен иметь форму (M, H, W) или (H, W)")
+
+    if temporal_target_index is None:
+        distances = [float(np.mean((frame.astype(np.float64) - img_c) ** 2)) for frame in stack]
+        target_index = int(np.argmin(distances))
+    else:
+        if isinstance(temporal_target_index, bool) or int(temporal_target_index) != temporal_target_index:
+            raise ValueError("temporal_target_index должен быть целым числом")
+        target_index = int(temporal_target_index)
+    indices = _select_temporal_indices(len(stack), target_index, temporal_count)
     mean_k = _spatial_boxcar(img_c, win=win)
-
-    if temporal_stack is None or len(temporal_stack) <= 1:
-        # При отсутствии временного стека: нормированная флуктуация по пространственным масштабам
-        mean_wide = _spatial_boxcar(img_c, win=max(win * 2 + 1, 15))
-        ratio_scale = img_c / mean_wide
-        norm_avg = 0.5 * (img_c / mean_k + ratio_scale)
-        return np.maximum(mean_k * norm_avg, 1e-8).astype(np.float32)
-
-    M = len(temporal_stack)
     norm_sum = np.zeros_like(img_c, dtype=np.float64)
 
-    for m in range(M):
-        im_m = np.maximum(temporal_stack[m].astype(np.float64), 1e-8)
+    for m in indices:
+        im_m = np.maximum(stack[m].astype(np.float64), 1e-8)
         if im_m.shape != img_c.shape:
             from PIL import Image
             im_m = np.array(Image.fromarray(im_m).resize((img_c.shape[1], img_c.shape[0]), Image.Resampling.BILINEAR))
         mean_m = _spatial_boxcar(im_m, win=win)
         norm_sum += (im_m / mean_m)
 
-    norm_avg = norm_sum / float(M)
+    norm_avg = norm_sum / float(len(indices))
     filt = mean_k * norm_avg
     return np.maximum(filt, 1e-8).astype(np.float32)
 
@@ -71,9 +103,9 @@ def _apply_quegan_yu_1ch(
     filter_id="quegan_yu",
     name="21. Quegan & Yu Multitemporal Filter (1998)",
     category="multitemp",
-    default_kwargs={"win": 7},
-    description="Многовременной фильтр Квегана-Ю: устраняет спекл фактором M дат без потери пространственного разрешения текущей даты.",
-    last_modified="2026-11-09"
+    default_kwargs={"win": 7, "temporal_count": 0},
+    description="Многоканальная формула Quegan–Yu (2001); в реестре сохранён исходный ярлык (1998). win — нечётное окно; temporal_count=0 берёт весь стек, иначе текущую дату и ближайшие.",
+    last_modified="2026-12-07"
 )
 def filter_quegan_yu(
     vv: np.ndarray,
@@ -81,10 +113,12 @@ def filter_quegan_yu(
     temporal_stack_vv: Optional[np.ndarray] = None,
     temporal_stack_vh: Optional[np.ndarray] = None,
     win: int = 7,
+    temporal_count: int = 0,
+    temporal_target_index: Optional[int] = None,
     **kwargs
 ) -> Tuple[np.ndarray, np.ndarray]:
-    out_vv = _apply_quegan_yu_1ch(vv, temporal_stack_vv, win=win)
-    out_vh = _apply_quegan_yu_1ch(vh, temporal_stack_vh, win=win)
+    out_vv = _apply_quegan_yu_1ch(vv, temporal_stack_vv, win=win, temporal_count=temporal_count, temporal_target_index=temporal_target_index)
+    out_vh = _apply_quegan_yu_1ch(vh, temporal_stack_vh, win=win, temporal_count=temporal_count, temporal_target_index=temporal_target_index)
     return out_vv, out_vh
 
 

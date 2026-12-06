@@ -16,9 +16,11 @@ from __future__ import annotations
 import base64
 import io
 import json
+import hashlib
 import math
 import os
 import sys
+import tempfile
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -56,7 +58,7 @@ except ImportError:
     import filters_suite
     import filters_proposed
 
-sys.stdout.reconfigure(encoding='utf-8')
+sys.stdout.reconfigure(encoding='utf-8', line_buffering=True)
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 
@@ -161,6 +163,104 @@ def process_bench_case(
     }
 
 
+def _scene_cache_fingerprint(scene: Any) -> str:
+    """Связывает кэш с исходными данными, кодом, весами, параметрами и средой расчёта."""
+    def file_sha256(path: str) -> str:
+        digest = hashlib.sha256()
+        with open(path, "rb") as handle:
+            for block in iter(lambda: handle.read(1024 * 1024), b""):
+                digest.update(block)
+        return digest.hexdigest()
+
+    source_files: Dict[str, Dict[str, Any]] = {}
+    for attribute in ("file_path", "npz_file", "nc_file", "seasons_file"):
+        path = getattr(scene, attribute, None)
+        if not path or not os.path.isfile(path):
+            continue
+        absolute_path = os.path.abspath(path)
+        if absolute_path in source_files:
+            continue
+        stat = os.stat(absolute_path)
+        source_files[absolute_path] = {
+            "size": stat.st_size,
+            "mtime_ns": stat.st_mtime_ns,
+            "sha256": file_sha256(absolute_path),
+        }
+
+    code_sources = (
+        __file__,
+        os.path.join(os.path.dirname(__file__), "config.py"),
+        os.path.join(os.path.dirname(__file__), "filter_registry.py"),
+        os.path.join(os.path.dirname(__file__), "filters_suite.py"),
+        os.path.join(os.path.dirname(__file__), "filters_proposed.py"),
+        os.path.join(os.path.dirname(__file__), "html_template.py"),
+    )
+    code_hashes = {
+        os.path.basename(path): file_sha256(path)
+        for path in code_sources
+        if os.path.isfile(path)
+    }
+    weight_files = []
+    if os.path.isdir(WEIGHTS_DIR):
+        for filename in sorted(os.listdir(WEIGHTS_DIR)):
+            if not filename.lower().endswith((".pth", ".pt", ".onnx")):
+                continue
+            path = os.path.join(WEIGHTS_DIR, filename)
+            if os.path.isfile(path):
+                stat = os.stat(path)
+                weight_files.append({"name": filename, "size": stat.st_size, "mtime_ns": stat.st_mtime_ns})
+
+    payload = {
+        "cache_version": 3,
+        "metric_version": 3,
+        "filters": FilterRegistry.get_metadata(),
+        "source_files": source_files,
+        "code_sha256": code_hashes,
+        "model_weights": weight_files,
+        "runtime": {"numpy": np.__version__, "torch": str(torch.__version__), "device": str(device)},
+        "gis_max_dim": os.environ.get("SAR_GIS_MAX_DIM", "384"),
+        "gis_quality": os.environ.get("SAR_GIS_QUALITY", "65"),
+        "webp_quality": WEBP_QUALITY,
+    }
+    encoded = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _atomic_write_text(path: str, content: str) -> None:
+    """Пишет текст во временный файл, затем атомарно заменяет итоговый файл."""
+    output_dir = os.path.dirname(os.path.abspath(path))
+    scratch_dir = os.environ.get("SAR_SCRATCH_DIR", output_dir)
+    os.makedirs(output_dir, exist_ok=True)
+    os.makedirs(scratch_dir, exist_ok=True)
+    if os.stat(output_dir).st_dev != os.stat(scratch_dir).st_dev:
+        scratch_dir = output_dir
+    temporary_path = ""
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=scratch_dir, prefix="sar_bundle_", suffix=".tmp", delete=False
+        ) as handle:
+            temporary_path = handle.name
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary_path, path)
+    finally:
+        if temporary_path and os.path.exists(temporary_path):
+            os.remove(temporary_path)
+
+
+def _save_bundle(app_data: Dict[str, Any], canonical_output: str, data_js_path: str) -> None:
+    """Атомарно сохраняет bundle data.js и index.html на диск."""
+    os.makedirs(os.path.dirname(data_js_path), exist_ok=True)
+    data_json = json.dumps(app_data)
+    filter_meta = FilterRegistry.get_metadata()
+    filter_meta_json = json.dumps(filter_meta, ensure_ascii=False)
+    _atomic_write_text(data_js_path, "window.DATA = " + data_json + ";\n" + "window.FILTER_METADATA = " + filter_meta_json + ";\n")
+    html_content = HTML_TEMPLATE.replace("__DATA_JSON__", "null")
+    html_content = html_content.replace("__FILTER_METADATA_JSON__", "null")
+    _atomic_write_text(canonical_output, html_content)
+
+
 # -----------------------------------------------------------------------------
 # 2. ГЛАВНЫЙ ЦИКЛ ГЕНЕРАЦИИ
 # -----------------------------------------------------------------------------
@@ -188,7 +288,33 @@ def main():
     for key, sc in SCENES_REGISTRY.items():
         print(f"\n---> Обработка полигона: {sc.title} ({key})...")
         temporal_keys = get_available_temporal_keys(sc)
-        print(f"  Доступные временные срезы / даты ({len(temporal_keys)}): {temporal_keys}")
+        print(f"  Доступные временные срезы / даты ({len(temporal_keys)}): {temporal_keys}", flush=True)
+        expected_fingerprint = _scene_cache_fingerprint(sc)
+
+        if key in app_data and isinstance(app_data[key], dict):
+            ex_seasons = app_data[key].get("seasons", {})
+            existing_fingerprint = app_data[key].get("_cache_fingerprint")
+            # Кэш валиден только при наличии всех ID фильтров, основных метрик и слоёв каждого метода.
+            def _cache_valid(tk: str) -> bool:
+                pipes = ex_seasons.get(tk)
+                if not isinstance(pipes, dict) or not set(all_filters).issubset(pipes):
+                    return False
+                for filter_id in all_filters:
+                    result = pipes.get(filter_id)
+                    if not isinstance(result, dict):
+                        return False
+                    metrics = result.get("metrics")
+                    layers = result.get("layers")
+                    if not isinstance(metrics, dict) or not {"judge1_status", "judge2_mse_ln", "moran_i"}.issubset(metrics):
+                        return False
+                    if not isinstance(layers, dict) or not {"vv", "vh", "ratio", "rgb"}.issubset(layers):
+                        return False
+                return True
+            if not force_rebuild and existing_fingerprint == expected_fingerprint and all(_cache_valid(tk) for tk in temporal_keys):
+                print(f"  [ПРОПУСК] Полигон {key} уже полностью рассчитан в data.js ({len(ex_seasons)} срезов, схема метрик актуальна).", flush=True)
+                continue
+            if key in ex_seasons or key in app_data:
+                print(f"  [ИНФОРМАЦИЯ] Кэш полигона {key} устарел (fingerprint, схема метрик или число фильтров) — пересчет.", flush=True)
 
         seasons_dict: Dict[str, Any] = {}
 
@@ -216,7 +342,13 @@ def main():
             # Поиск независимой второй даты для кросс-валидации риска MSE (Судья 2)
             ref2_vv = None
             if s_data is not None:
-                alt_seasons = [s for s in ["summer", "autumn", "winter", "spring"] if s != t_key and f"{s}_vv" in s_data]
+                available_seasons = [s for s in ["winter", "spring", "summer", "autumn"] if f"{s}_vv" in s_data]
+                if t_key in available_seasons:
+                    target_pos = available_seasons.index(t_key)
+                    alt_seasons = [available_seasons[(target_pos + offset) % len(available_seasons)]
+                                   for offset in range(1, len(available_seasons))]
+                else:
+                    alt_seasons = available_seasons
                 if alt_seasons:
                     ref2_vv = s_data[f"{alt_seasons[0]}_vv"]
 
@@ -333,7 +465,14 @@ def main():
             "shape": list(vv_raw.shape),
             "seasons": seasons_dict,
         }
-        print(f"  [ГОТОВО] Полигон {key}: {len(seasons_dict['spring'])} фильтров x {len(seasons_dict)} срезов.")
+        print(f"  [ГОТОВО] Полигон {key}: {len(seasons_dict['spring'])} фильтров x {len(seasons_dict)} срезов.", flush=True)
+
+        # Промежуточное сохранение бандла после каждого полигона
+        canonical_output = OUTPUT_HTML_PATHS[0]
+        data_js_path = os.path.join(HTML_DIR, "data.js")
+        _save_bundle(app_data, canonical_output, data_js_path)
+        sz_js = os.path.getsize(data_js_path)
+        print(f"       -> [АВТОСОХРАНЕНИЕ] Обновлен data.js ({sz_js / (1024*1024):.2f} MB, {len(app_data)} полигонов).", flush=True)
 
     # 2. Обработка эталонов статей (arXiv)
     print("\n[ИНФОРМАЦИЯ] Обработка эталонных тестовых случаев из научных статей...")
@@ -406,10 +545,7 @@ def main():
 
     os.makedirs(HTML_DIR, exist_ok=True)
     data_js_path = os.path.join(HTML_DIR, "data.js")
-    print(f"[ИНФОРМАЦИЯ] Запись данных в внешний скрипт: {data_js_path}...")
-    with open(data_js_path, "w", encoding="utf-8") as f:
-        f.write("window.DATA = " + data_json + ";\n")
-        f.write("window.FILTER_METADATA = " + filter_meta_json + ";\n")
+    _save_bundle(app_data, canonical_output, data_js_path)
     sz_js = os.path.getsize(data_js_path)
     print(f"       -> Размер data.js: {sz_js:,} байт ({sz_js / (1024*1024):.2f} MB)")
 

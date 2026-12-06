@@ -1102,6 +1102,38 @@ HTML_TEMPLATE = """<!DOCTYPE html>
                     <div class="kwarg-row">
                         <span class="kwarg-label">Пространств. σ_s:</span>
                         <input type="number" step="0.5" min="0.5" max="10.0" class="kwarg-input" style="width: 52px;" value="${kw.sigma_s}" onchange="updateStageKwarg(${idx}, 'sigma_s', parseFloat(this.value), '${mode}')">
+            if ('win' in kw) {
+                controlsHtml += `
+                    <div class="kwarg-row">
+                        <span class="kwarg-label">Размер окна win (нечётный):</span>
+                        <input type="number" step="2" min="1" max="4095" class="kwarg-input" style="width: 68px;" value="${kw.win}" onchange="updateStageKwarg(${idx}, 'win', parseInt(this.value), '${mode}')">
+                    </div>
+                `;
+            }
+            if ('temporal_count' in kw) {
+                controlsHtml += `
+                    <div class="kwarg-row">
+                        <span class="kwarg-label">Число дат (0 — все доступные):</span>
+                        <input type="number" step="1" min="0" max="64" class="kwarg-input" style="width: 58px;" value="${kw.temporal_count}" onchange="updateStageKwarg(${idx}, 'temporal_count', parseInt(this.value), '${mode}')">
+                    </div>
+                `;
+            }
+            if ('patch_size' in kw) {
+                controlsHtml += `
+                    <div class="kwarg-row">
+                        <span class="kwarg-label">Размер тайла (px):</span>
+                        <input type="number" step="1" min="1" max="768" class="kwarg-input" style="width: 68px;" value="${kw.patch_size}" onchange="updateStageKwarg(${idx}, 'patch_size', parseInt(this.value), '${mode}')">
+                    </div>
+                `;
+            }
+            if ('overlap' in kw) {
+                controlsHtml += `
+                    <div class="kwarg-row">
+                        <span class="kwarg-label">Перекрытие тайлов (px):</span>
+                        <input type="number" step="1" min="0" max="${Math.max(0, Number(kw.patch_size) - 1)}" class="kwarg-input" style="width: 68px;" value="${kw.overlap}" onchange="updateStageKwarg(${idx}, 'overlap', parseInt(this.value), '${mode}')">
+                    </div>
+                `;
+            }
                     </div>
                 `;
             }
@@ -1155,14 +1187,15 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         }
 
         function updateStageKwarg(idx, key, val, mode) {
-            if (mode === 'gis') {
-                if (customStages[idx] && customStages[idx].kwargs) {
-                    customStages[idx].kwargs[key] = val;
-                }
-            } else {
-                if (benchCustomStages[idx] && benchCustomStages[idx].kwargs) {
-                    benchCustomStages[idx].kwargs[key] = val;
-                }
+            const stages = mode === 'gis' ? customStages : benchCustomStages;
+            const stage = stages[idx];
+            if (!stage || !stage.kwargs || !Number.isFinite(Number(val))) return;
+            let nextValue = Math.trunc(Number(val));
+            if (key === 'win') nextValue = Math.max(1, Math.min(4095, Math.round((nextValue - 1) / 2) * 2 + 1));
+            if (key === 'temporal_count') nextValue = Math.max(0, Math.min(64, nextValue));
+            if (key === 'patch_size') {
+                nextValue = Math.max(1, Math.min(768, nextValue));
+                stage.kwargs.overlap = Math.min(Number(stage.kwargs.overlap) || 0, nextValue - 1);
             }
         }
 
@@ -1185,6 +1218,10 @@ HTML_TEMPLATE = """<!DOCTYPE html>
                 op,
                 kwargs: getDefaultKwargs(op),
                 openSettings: customStages[idx].openSettings
+            if (key === 'overlap') nextValue = Math.max(0, Math.min(Number(stage.kwargs.patch_size) - 1, nextValue));
+            stage.kwargs[key] = nextValue;
+            if (mode === 'gis') renderCustomStages();
+            else renderBenchCustomStages();
             };
             renderCustomStages();
         }

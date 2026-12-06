@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import base64
 import io
+import inspect
 import json
 import os
 import sys
@@ -38,6 +39,7 @@ try:
         rgb_composite_webp_base64, array_to_png_base64, rgb_composite_base64
     )
     import filters_suite
+    import filters_proposed
 except ImportError:
     from config import (
         ROOT_DIR, DATA_DIR, DATA_CACHE_DIR, PAPER_DIR, WEIGHTS_DIR,
@@ -49,6 +51,7 @@ except ImportError:
         rgb_composite_webp_base64, array_to_png_base64, rgb_composite_base64
     )
     import filters_suite
+    import filters_proposed
 
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 print(f"[СЕРВЕР] Вычислительное устройство: {device}")
@@ -119,10 +122,92 @@ print(f"[СЕРВЕР] Доступно полигонов в SCENES_REGISTRY: {
 print(f"[СЕРВЕР] Зарегистрировано фильтров в FilterRegistry: {len(FilterRegistry.list_all())}")
 
 
-def execute_pipeline(im_vv: np.ndarray, im_vh: Optional[np.ndarray], stages: List[Any]) -> Tuple[np.ndarray, np.ndarray]:
-    """Последовательно применяет цепочку стадий фильтрации к поляризациям VV и VH."""
+_TEMPORAL_ARRAY_CACHE: Dict[str, Tuple[List[str], List[np.ndarray], List[np.ndarray]]] = {}
+
+
+def load_pipeline_temporal_stack(scene_id: str, scene_spec: Any, season: str, current_vv: np.ndarray, current_vh: np.ndarray):
+    """Загружает сезонный стек в фиксированном порядке и включает выбранную дату."""
+    if scene_id not in _TEMPORAL_ARRAY_CACHE:
+        names: List[str] = []
+        stack_vv: List[np.ndarray] = []
+        stack_vh: List[np.ndarray] = []
+        season_file = getattr(scene_spec, "seasons_file", "")
+        if season_file and os.path.exists(season_file):
+            with np.load(season_file) as season_data:
+                for name in ("winter", "spring", "summer", "autumn"):
+                    key_vv, key_vh = f"{name}_vv", f"{name}_vh"
+                    if key_vv in season_data and key_vh in season_data:
+                        names.append(name)
+                        stack_vv.append(season_data[key_vv].astype(np.float32))
+                        stack_vh.append(season_data[key_vh].astype(np.float32))
+        _TEMPORAL_ARRAY_CACHE[scene_id] = (names, stack_vv, stack_vh)
+
+    names, cached_vv, cached_vh = _TEMPORAL_ARRAY_CACHE[scene_id]
+    stack_vv = [arr.copy() for arr in cached_vv]
+    stack_vh = [arr.copy() for arr in cached_vh]
+    if season not in names:
+        names.append(season)
+        stack_vv.append(current_vv.astype(np.float32, copy=True))
+        stack_vh.append(current_vh.astype(np.float32, copy=True))
+
+    target_index = names.index(season)
+    height, width = current_vv.shape
+    aligned_vv: List[np.ndarray] = []
+    aligned_vh: List[np.ndarray] = []
+    for arr_vv, arr_vh in zip(stack_vv, stack_vh):
+        if arr_vv.shape != (height, width):
+            arr_vv = np.asarray(Image.fromarray(arr_vv).resize((width, height), Image.Resampling.BILINEAR), dtype=np.float32)
+            arr_vh = np.asarray(Image.fromarray(arr_vh).resize((width, height), Image.Resampling.BILINEAR), dtype=np.float32)
+        aligned_vv.append(arr_vv)
+        aligned_vh.append(arr_vh)
+    aligned_vv[target_index] = current_vv.astype(np.float32, copy=True)
+    aligned_vh[target_index] = current_vh.astype(np.float32, copy=True)
+    return names, np.stack(aligned_vv), np.stack(aligned_vh), target_index
+
+
+def pipeline_requires_temporal_stack(stages: List[Any]) -> bool:
+    """Проверяет сигнатуры выбранных стадий, чтобы spatial-only pipeline не считался по 4 датам."""
+    for stage in stages:
+        op = str(stage.get("op", "") if isinstance(stage, dict) else stage).strip().lower()
+        filter_key = ALIASES.get(op, op)
+        spec = FilterRegistry.list_all().get(filter_key)
+        if spec is not None:
+            params = inspect.signature(spec.func).parameters
+            if "temporal_stack_vv" in params or "temporal_stack_vh" in params:
+                return True
+    return False
+
+
+def execute_pipeline(
+    im_vv: np.ndarray,
+    im_vh: Optional[np.ndarray],
+    stages: List[Any],
+    temporal_stack_vv: Optional[np.ndarray] = None,
+    temporal_stack_vh: Optional[np.ndarray] = None,
+    temporal_target_index: Optional[int] = None,
+) -> Tuple[np.ndarray, np.ndarray]:
+    """Выполняет стадии; при наличии сезонного стека синхронно обновляет каждую дату."""
     curr_vv = im_vv.copy()
     curr_vh = im_vh.copy() if im_vh is not None else im_vv.copy()
+    stack_vv = np.asarray(temporal_stack_vv) if temporal_stack_vv is not None else None
+    stack_vh = np.asarray(temporal_stack_vh) if temporal_stack_vh is not None else None
+    if stack_vv is not None and stack_vv.ndim == 2:
+        stack_vv = stack_vv[np.newaxis, ...]
+    if stack_vh is not None and stack_vh.ndim == 2:
+        stack_vh = stack_vh[np.newaxis, ...]
+    if (stack_vv is None) != (stack_vh is None):
+        raise ValueError("Для temporal_stack одновременно нужны VV и VH")
+    if stack_vv is not None and (stack_vh is None or stack_vv.shape != stack_vh.shape or stack_vv.ndim != 3):
+        raise ValueError("VV и VH temporal_stack должны иметь одинаковую форму (M, H, W)")
+    if stack_vv is not None:
+        if temporal_target_index is None:
+            distances = [float(np.mean((frame.astype(np.float64) - curr_vv.astype(np.float64)) ** 2)) for frame in stack_vv]
+            temporal_target_index = int(np.argmin(distances))
+        if isinstance(temporal_target_index, bool) or int(temporal_target_index) != temporal_target_index:
+            raise ValueError("temporal_target_index должен быть целым числом")
+        if not 0 <= temporal_target_index < len(stack_vv):
+            raise ValueError("temporal_target_index вне диапазона temporal_stack")
+        temporal_target_index = int(temporal_target_index)
 
     for s in stages:
         if isinstance(s, dict):
@@ -135,7 +220,27 @@ def execute_pipeline(im_vv: np.ndarray, im_vh: Optional[np.ndarray], stages: Lis
         filter_key = ALIASES.get(op, op)
         if filter_key in FilterRegistry.list_all():
             spec = FilterRegistry.get(filter_key)
-            curr_vv, curr_vh = spec.execute(curr_vv, curr_vh, **kw)
+            if stack_vv is None:
+                curr_vv, curr_vh = spec.execute(curr_vv, curr_vh, **kw)
+            else:
+                next_vv: List[np.ndarray] = []
+                next_vh: List[np.ndarray] = []
+                for idx in range(len(stack_vv)):
+                    source_vv = curr_vv if idx == temporal_target_index else stack_vv[idx]
+                    source_vh = curr_vh if idx == temporal_target_index else stack_vh[idx]
+                    stage_kwargs = {
+                        **kw,
+                        "temporal_stack_vv": stack_vv,
+                        "temporal_stack_vh": stack_vh,
+                        "temporal_target_index": idx,
+                    }
+                    out_vv, out_vh = spec.execute(source_vv, source_vh, **stage_kwargs)
+                    next_vv.append(out_vv)
+                    next_vh.append(out_vh)
+                stack_vv = np.stack(next_vv)
+                stack_vh = np.stack(next_vh)
+                curr_vv = stack_vv[temporal_target_index]
+                curr_vh = stack_vh[temporal_target_index]
         else:
             print(f"[СЕРВЕР ПРЕДУПРЕЖДЕНИЕ] Неизвестный оператор '{op}', пропуск этапа.")
 
@@ -216,8 +321,18 @@ class SARRequestHandler(SimpleHTTPRequestHandler):
                     sc = SCENES_REGISTRY[target_id]
                     vv_in, vh_in, bbox, vv_gt, vh_gt = load_scene_rasters(sc, temporal_key=season)
 
+                    temporal_names, temporal_vv, temporal_vh, temporal_target_index = load_pipeline_temporal_stack(
+                        target_id, sc, season, vv_in, vh_in
+                    )
+                    needs_temporal_stack = pipeline_requires_temporal_stack(stages)
+
                     if stages and stages != ["RAW"]:
-                        filt_vv, filt_vh = execute_pipeline(vv_in, vh_in, stages)
+                        filt_vv, filt_vh = execute_pipeline(
+                            vv_in, vh_in, stages,
+                            temporal_stack_vv=temporal_vv if needs_temporal_stack else None,
+                            temporal_stack_vh=temporal_vh if needs_temporal_stack else None,
+                            temporal_target_index=temporal_target_index if needs_temporal_stack else None,
+                        )
                     else:
                         filt_vv = vv_in.copy()
                         filt_vh = vh_in.copy()
@@ -238,7 +353,14 @@ class SARRequestHandler(SimpleHTTPRequestHandler):
                     else:  # "vv"
                         b64 = array_to_png_base64(vv_db, -25.0, 0.0)
 
-                    m = compute_metrics(vv_in, filt_vv, gt_lin=(vv_gt if season == "spring" else None))
+                    ref2_index = (temporal_target_index + 1) % len(temporal_names) if len(temporal_names) > 1 else None
+                    ref2_vv = temporal_vv[ref2_index] if ref2_index is not None else None
+                    m = compute_metrics(
+                        vv_in, filt_vv,
+                        gt_lin=(vv_gt if season == "spring" else None),
+                        looks=4.4,
+                        ref2_lin=ref2_vv,
+                    )
                     date_str = f"Полигон: {sc.title} | Срез: {season}"
 
                 elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 1)
