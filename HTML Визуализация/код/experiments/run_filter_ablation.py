@@ -38,8 +38,10 @@ from temporal_holdout import split_temporal_holdout
 QY_WINDOWS = (1, 3, 5, 7, 9, 11, 15, 21, 31, 51, 101, 201, 401, 801, 1023, 2047, 4095)
 QY_TEMPORAL_COUNTS = (1, 2, 3, 4, 0)
 MERLIN_FULL_PATCHES = (64, 96, 128, 192, 256, 384, 512, 768, 1024)
+MERLIN_MICRO_PATCHES = (1, 2, 3, 4, 5, 6, 7)
 MERLIN_SMALL_PATCHES = (8, 16, 24, 32, 48)
 MERLIN_OVERLAPS = (0, 1, 2, 4, 8, 16, 32, 48, 64, 96, 128, 192, 224, 230, 240, 248, 250, 252, 254, 255)
+MICRO_CROP_SIZE = 32
 SMALL_CROP_SIZE = 128
 OVERLAP_CROP_SIZE = 512
 MAX_TILES = 4096
@@ -166,20 +168,48 @@ def _same_metric_values(left: Mapping[str, Any], right: Mapping[str, Any]) -> bo
 
 
 def _validate_merlin_source_rows(rows: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
-    """Проверяет полноту и единую provenance-пару перенесённых MERLIN CSV-строк."""
-    expected_rows_per_scene = len(MERLIN_SMALL_PATCHES) + len(MERLIN_FULL_PATCHES) + len(MERLIN_OVERLAPS)
-    rows_per_scene: Dict[str, int] = defaultdict(int)
+    """Проверяет полный sweep на каждой сцене и согласованную provenance каждой строки."""
+    legacy_configs = {
+        *(("small_crop_128px", patch, 0, SMALL_CROP_SIZE) for patch in MERLIN_SMALL_PATCHES),
+        *(("full_scene", patch, int(patch * 0.125), 0) for patch in MERLIN_FULL_PATCHES),
+        *(("overlap_crop_512px", 256, overlap, OVERLAP_CROP_SIZE) for overlap in MERLIN_OVERLAPS),
+    }
+    current_configs = legacy_configs | {
+        ("micro_crop_32px", patch, 0, MICRO_CROP_SIZE) for patch in MERLIN_MICRO_PATCHES
+    }
+    rows_by_scene: Dict[str, List[Tuple[str, int, int, int]]] = defaultdict(list)
     for row in rows:
-        rows_per_scene[str(row.get("scene_id", ""))] += 1
-    if set(rows_per_scene) != set(SCENE_IDS) or any(
-        rows_per_scene[scene_id] != expected_rows_per_scene for scene_id in SCENE_IDS
-    ):
-        raise ValueError("MERLIN source CSV не содержит полный набор конфигураций на каждой сцене")
-    run_ids = {row.get("run_id") for row in rows}
-    commits = {row.get("git_commit") for row in rows}
-    if len(run_ids) != 1 or None in run_ids or len(commits) != 1 or None in commits:
-        raise ValueError("MERLIN source CSV содержит неполную или смешанную provenance")
-    return {"run_id": next(iter(run_ids)), "git_commit": next(iter(commits))}
+        try:
+            config = (
+                str(row["scope"]), int(row["patch_size_requested"]),
+                int(row["overlap_requested"]), int(row["crop_px"]),
+            )
+        except (KeyError, TypeError, ValueError):
+            raise ValueError("MERLIN source CSV содержит неполную запись конфигурации") from None
+        rows_by_scene[str(row.get("scene_id", ""))].append(config)
+    if set(rows_by_scene) != set(SCENE_IDS):
+        raise ValueError("MERLIN source CSV содержит неполный набор сцен")
+    for scene_id in SCENE_IDS:
+        observed = rows_by_scene[scene_id]
+        observed_set = set(observed)
+        if len(observed) != len(observed_set) or observed_set not in (legacy_configs, current_configs):
+            raise ValueError(f"MERLIN source CSV содержит пропуск или дубликат конфигурации: {scene_id}")
+    commits_by_run: Dict[str, set[str]] = defaultdict(set)
+    for row in rows:
+        run_id, commit = row.get("run_id"), row.get("git_commit")
+        if not run_id or not commit:
+            raise ValueError("MERLIN source CSV содержит строку без run_id или git_commit")
+        commits_by_run[str(run_id)].add(str(commit))
+    if any(len(commits) != 1 for commits in commits_by_run.values()):
+        raise ValueError("MERLIN source CSV содержит разные commit для одного run_id")
+    provenance = [
+        {"run_id": run_id, "git_commit": next(iter(commits))}
+        for run_id, commits in sorted(commits_by_run.items())
+    ]
+    result: Dict[str, Any] = {"provenance": provenance}
+    if len(provenance) == 1:
+        result.update(provenance[0])
+    return result
 
 
 def _summarize(rows: Sequence[Mapping[str, Any]], group_keys: Sequence[str]) -> List[Dict[str, Any]]:
@@ -310,8 +340,9 @@ def run_merlin_ablation(output_dir: str, run_id: str, commit: str, device_name: 
         torch.cuda.synchronize()
 
     for scene_number, scene_id in enumerate(SCENE_IDS, 1):
-        _, vv, vh, gt, ref2, _, _, _, _ = _load_spring_data(scene_id)
+        _, vv, vh, gt, ref2, *_ = _load_spring_data(scene_id)
         configs: List[Tuple[str, int, int, int]] = []
+        configs.extend(("micro_crop_32px", patch, 0, MICRO_CROP_SIZE) for patch in MERLIN_MICRO_PATCHES)
         configs.extend(("small_crop_128px", patch, 0, SMALL_CROP_SIZE) for patch in MERLIN_SMALL_PATCHES)
         configs.extend(("full_scene", patch, int(patch * 0.125), 0) for patch in MERLIN_FULL_PATCHES)
         configs.extend(("overlap_crop_512px", 256, overlap, OVERLAP_CROP_SIZE) for overlap in MERLIN_OVERLAPS)
@@ -354,6 +385,52 @@ def run_merlin_ablation(output_dir: str, run_id: str, commit: str, device_name: 
     return rows
 
 
+def run_merlin_micro_ablation(
+    output_dir: str, run_id: str, commit: str, device_name: str,
+    existing_rows: Optional[Sequence[Mapping[str, Any]]] = None,
+) -> List[Dict[str, Any]]:
+    """Добавляет минимальные patch_size=1..7 на одинаковом участке 32×32 каждой сцены."""
+    spec = FilterRegistry.get("mer_extremedeep")
+    rows: List[Dict[str, Any]] = [dict(row) for row in (existing_rows or ())]
+    output_path = os.path.join(output_dir, "merlin_detail.csv")
+    warm_image = np.linspace(0.1, 0.9, 32 * 32, dtype=np.float32).reshape(32, 32)
+    spec.execute(warm_image, warm_image, patch_size=8, overlap=0, max_tiles=MAX_TILES)
+    if torch.cuda.is_available():
+        torch.cuda.synchronize()
+
+    for scene_number, scene_id in enumerate(SCENE_IDS, 1):
+        _, vv, vh, gt, ref2, *_ = _load_spring_data(scene_id)
+        input_vv = _crop_center(vv, MICRO_CROP_SIZE)
+        input_vh = _crop_center(vh, MICRO_CROP_SIZE)
+        input_gt = _crop_center(gt, MICRO_CROP_SIZE) if gt is not None else None
+        input_ref2 = _crop_center(ref2, MICRO_CROP_SIZE) if ref2 is not None else None
+        for patch_size in MERLIN_MICRO_PATCHES:
+            overlap = 0
+            tile_count = filters_suite.estimate_dl_tile_count(input_vv.shape, patch_size, overlap)
+            row: Dict[str, Any] = {
+                "run_id": run_id, "git_commit": commit, "device": device_name,
+                "scene_id": scene_id, "season": "spring", "scope": "micro_crop_32px",
+                "patch_size_requested": patch_size, "overlap_requested": overlap,
+                "crop_px": MICRO_CROP_SIZE, "tile_count_per_channel": tile_count,
+                "run_status": "OK", "elapsed_seconds": None,
+            }
+            if tile_count > MAX_TILES:
+                row["run_status"] = "SKIPPED_TILE_LIMIT"
+                row.update({metric: None for metric in METRIC_COLUMNS})
+            else:
+                started = time.perf_counter()
+                out_vv, _ = spec.execute(
+                    input_vv, input_vh, patch_size=patch_size, overlap=overlap, max_tiles=MAX_TILES
+                )
+                row["elapsed_seconds"] = time.perf_counter() - started
+                row.update(_metric_values(input_vv, out_vv, input_gt, input_ref2))
+            rows.append(row)
+        _atomic_write_csv(output_path, rows, MERLIN_FIELDS)
+        _write_merlin_summary(output_dir, run_id, commit, device_name, rows)
+        print(f"MERLIN micro: сцена {scene_number}/{len(SCENE_IDS)} {scene_id}; строк={len(rows)}", flush=True)
+    return rows
+
+
 def main() -> None:
     run_id = _run_id()
     commit = _git_commit()
@@ -372,10 +449,12 @@ def main() -> None:
         "judge2_reference_policy": "next_available_season_excluded_from_temporal_filter_input",
         "q_y_settings": {"windows": list(QY_WINDOWS), "temporal_counts": list(QY_TEMPORAL_COUNTS)},
         "merlin_settings": {
+            "micro_crop_patches": list(MERLIN_MICRO_PATCHES),
             "small_crop_patches": list(MERLIN_SMALL_PATCHES),
             "full_scene_patches": list(MERLIN_FULL_PATCHES),
             "overlap_patch_size": 256,
             "overlaps": list(MERLIN_OVERLAPS),
+            "micro_crop_px": MICRO_CROP_SIZE,
             "small_crop_px": SMALL_CROP_SIZE,
             "overlap_crop_px": OVERLAP_CROP_SIZE,
             "max_tiles_per_channel": MAX_TILES,
@@ -402,13 +481,18 @@ def main() -> None:
             with open(os.path.join(output_dir, "merlin_detail.csv"), encoding="utf-8-sig", newline="") as handle:
                 source_rows = list(csv.DictReader(handle))
             source_metadata = _validate_merlin_source_rows(source_rows)
-            manifest["merlin_source_run_id"] = source_metadata.get("run_id")
-            manifest["merlin_source_git_commit"] = source_metadata.get("git_commit")
-            print(f"Перенесены исходные MERLIN CSV: {manifest.get('merlin_source_run_id', source_dir)}", flush=True)
-            manifest["merlin_rows"] = len(source_rows)
+            manifest["merlin_source_provenance"] = source_metadata["provenance"]
+            print(f"Перенесены исходные MERLIN CSV: {source_dir}", flush=True)
+            if not any(row.get("scope") == "micro_crop_32px" for row in source_rows):
+                merlin_rows = run_merlin_micro_ablation(output_dir, run_id, commit, device_name, source_rows)
+                manifest["merlin_micro_rows"] = len(merlin_rows) - len(source_rows)
+            else:
+                merlin_rows = source_rows
+            manifest["merlin_rows"] = len(merlin_rows)
         else:
             merlin_rows = run_merlin_ablation(output_dir, run_id, commit, device_name)
             manifest["merlin_rows"] = len(merlin_rows)
+        manifest["merlin_provenance"] = _validate_merlin_source_rows(merlin_rows)["provenance"]
         manifest["status"] = "complete"
         _persist_manifest(output_dir, manifest_path, manifest)
         print(f"CSV: {output_dir}; QY строк={len(qy_rows)}, MERLIN строк={len(merlin_rows)}", flush=True)
