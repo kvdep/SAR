@@ -80,10 +80,10 @@ CSV создаются только экспериментальным кодо�
 | `HTML Визуализация/код/temporal_holdout.py` | 1–31 | Выбор следующего доступного сезона и его отделение для Judge 2. |
 | `HTML Визуализация/код/filters_proposed.py` | 29–145 | Формула Quegan–Yu и применение `win`, `temporal_count`, исходного порядка дат. |
 | `HTML Визуализация/код/filters_suite.py` | 450–645 | MERLIN tiled inference, тайлы и безопасные границы `patch_size`/`overlap`. |
-| `HTML Визуализация/код/experiments/run_filter_ablation.py` | 1–491 | Sweep параметров, вычисление метрик, CSV, provenance и manifest. |
+| `HTML Визуализация/код/experiments/run_filter_ablation.py` | 1–514 | Sweep параметров, вычисление метрик, CSV, provenance и manifest. |
 | `tests/test_temporal_holdout.py` | 1–41 | Сезонная holdout-логика и её граничные случаи. |
 | `tests/test_ablation_source_validation.py` | 1–87 | Полнота MERLIN sweep, provenance и архив manifest. |
-| `tests/test_merlin_ablation_unpack.py` | 1–95 | Распаковка метаданных сцены и сохранение строк/метрик при дополнении малого sweep. |
+| `tests/test_merlin_ablation_unpack.py` | 1–107 | Распаковка метаданных, пропуск пустых метрик и сохранение строк при дополнении малого sweep. |
 
 CSV результата: `run_<время>/quegan_yu_detail.csv`, `quegan_yu_summary.csv`, `merlin_detail.csv`, `merlin_summary.csv`.
 

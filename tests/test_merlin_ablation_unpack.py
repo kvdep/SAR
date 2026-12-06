@@ -16,6 +16,18 @@ import run_filter_ablation
 
 
 class MerlinAblationUnpackTests(unittest.TestCase):
+    def test_summarize_skips_blank_csv_metrics_but_keeps_negative_values(self):
+        summary = run_filter_ablation._summarize(
+            [{
+                "scene_id": "unit", "run_status": "OK",
+                "judge2_rmse_pct": "", "judge2_mse_ln": "-0.0125",
+            }],
+            ("scene_id",),
+        )[0]
+
+        self.assertIsNone(summary["judge2_rmse_pct_mean"])
+        self.assertEqual(summary["judge2_mse_ln_mean"], -0.0125)
+
     def test_merlin_runner_accepts_temporal_holdout_bundle(self):
         image = np.arange(16 * 16, dtype=np.float32).reshape(16, 16) + 1
         temporal = np.stack((image, image, image))

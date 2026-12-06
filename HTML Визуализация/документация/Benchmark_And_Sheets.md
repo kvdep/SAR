@@ -31,9 +31,9 @@
 | `HTML Визуализация/код/sar_server.py` | 130–269 | Загрузка сезонного стека, удержание reference и выполнение pipeline с temporal-операторами. |
 | `HTML Визуализация/код/html_template.py` | 1078–1230 | Настройки pipeline `win`, `temporal_count`, `patch_size`, `overlap` и проверка их диапазонов. |
 | `HTML Визуализация/код/build_full_benchmark.py` | 168–267, 270–597 | Fingerprint кэша, разделение Judge 2 reference, атомарное сохранение и расчёт HTML. |
-| `HTML Визуализация/код/experiments/run_filter_ablation.py` | 1–491 | Полный запуск абляций Quegan–Yu и MERLIN, holdout-проверки, агрегаты, CSV и архив manifest. |
+| `HTML Визуализация/код/experiments/run_filter_ablation.py` | 1–514 | Полный запуск абляций Quegan–Yu и MERLIN, holdout-проверки, агрегаты, CSV и архив manifest. |
 | `tests/test_ablation_source_validation.py` | 1–87 | Проверка конфигураций MERLIN, полного sweep и provenance источников. |
-| `tests/test_merlin_ablation_unpack.py` | 1–95 | Проверка распаковки holdout-данных и дополнения микросweep без изменения исходных метрик. |
+| `tests/test_merlin_ablation_unpack.py` | 1–107 | Проверка распаковки holdout-данных, сводки пустых метрик и дополнения микросweep без изменения исходных метрик. |
 | `tests/test_benchmark_sorting.py` | 1–55 | Приоритет сортировки, стабильность и сохранение точности. |
 | `tests/test_google_sheets_sync.py` | 1–47 | Чтение CSV и сверка значений таблицы Google Sheets. |
 | `tests/test_merlin_tiling.py` | 1–55 | Геометрия тайлов, покрытие изображения и границы параметров MERLIN. |

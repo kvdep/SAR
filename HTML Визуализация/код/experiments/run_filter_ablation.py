@@ -238,7 +238,14 @@ def _summarize(rows: Sequence[Mapping[str, Any]], group_keys: Sequence[str]) -> 
             "judge1_status_counts": json.dumps(status_counts, ensure_ascii=False, sort_keys=True),
         })
         for metric in summary_metrics:
-            values = [float(item[metric]) for item in completed if item.get(metric) is not None]
+            values = []
+            for item in completed:
+                raw_value = item.get(metric)
+                if raw_value is None or raw_value == "":
+                    continue
+                value = float(raw_value)
+                if np.isfinite(value):
+                    values.append(value)
             record[f"{metric}_mean"] = float(np.mean(values)) if values else None
             record[f"{metric}_median"] = float(np.median(values)) if values else None
             record[f"{metric}_std"] = float(np.std(values, ddof=0)) if values else None
