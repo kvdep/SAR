@@ -22,21 +22,23 @@
 
 | Файл | Строки | Назначение |
 |---|---:|---|
-| `benchmark_sorting.py` | 1–118 | Общие заголовки, PASS-first порядок, сортировка RMSE → MSE_ln → остальные метрики, CSV-экспорт без округления. |
-| `google_sheets_sync.py` | 1–351 | Service account, запись CSV в листы Google Sheets, форматы ячеек, чтение назад и сравнение каждой ячейки. |
+| `benchmark_sorting.py` | 1–117 | Общие заголовки, PASS-first порядок, сортировка RMSE → MSE_ln → остальные метрики, CSV-экспорт без округления. |
+| `google_sheets_sync.py` | 1–350 | Service account, запись CSV в листы Google Sheets, форматы ячеек, чтение назад и сравнение каждой ячейки. |
 | `execute_sheet_update.py` | 1–84 | Сбор результатов, экспорт и чтение CSV, вызов Sheets API, добавление завершённых CSV абляций. |
-| `HTML Визуализация/код/filters_proposed.py` | 29–127 | Quegan–Yu: проверки `win` и `temporal_count`, временной выбор кадров, оценка одной даты. |
+| `HTML Визуализация/код/filters_proposed.py` | 29–145 | Quegan–Yu: проверки `win`, `temporal_count` и порядка дат, оценка одной даты. |
+| `HTML Визуализация/код/temporal_holdout.py` | 1–31 | Выбор следующей доступной сезонной даты для независимой проверки Судьи 2. |
 | `HTML Визуализация/код/filters_suite.py` | 450–645 | MERLIN: разбиение на тайлы, `patch_size`, `overlap`, подсчёт тайлов и ограничение нагрузки. |
-| `HTML Визуализация/код/sar_server.py` | 128–252 | Загрузка сезонного стека и выполнение pipeline с temporal-операторами. |
+| `HTML Визуализация/код/sar_server.py` | 130–269 | Загрузка сезонного стека, удержание reference и выполнение pipeline с temporal-операторами. |
 | `HTML Визуализация/код/html_template.py` | 1078–1230 | Настройки pipeline `win`, `temporal_count`, `patch_size`, `overlap` и проверка их диапазонов. |
-| `HTML Визуализация/код/build_full_benchmark.py` | 166–265, 268–590 | Fingerprint кэша, атомарное сохранение и пересчёт статических метрик/слоёв HTML. |
-| `HTML Визуализация/код/experiments/run_filter_ablation.py` | 1–350 | Полный запуск абляций Quegan–Yu и MERLIN, агрегаты и CSV-экспорт. |
+| `HTML Визуализация/код/build_full_benchmark.py` | 168–267, 270–597 | Fingerprint кэша, разделение Judge 2 reference, атомарное сохранение и расчёт HTML. |
+| `HTML Визуализация/код/experiments/run_filter_ablation.py` | 1–401 | Полный запуск абляций Quegan–Yu и MERLIN, контрольные проверки, агрегаты и CSV-экспорт. |
 | `tests/test_benchmark_sorting.py` | 1–55 | Приоритет сортировки, стабильность и сохранение точности. |
 | `tests/test_google_sheets_sync.py` | 1–47 | Чтение CSV и сверка значений таблицы Google Sheets. |
 | `tests/test_merlin_tiling.py` | 1–55 | Геометрия тайлов, покрытие изображения и границы параметров MERLIN. |
 | `tests/test_metric_calculation.py` | 1–39 | Формулы Judge 1 и Judge 2. |
-| `tests/test_quegan_yu.py` | 1–52 | Формула Quegan–Yu, граничные значения окон и выбор кадров. |
-| `tests/test_sar_pipeline.py` | 1–41 | Передача временного стека по pipeline. |
+| `tests/test_quegan_yu.py` | 1–62 | Формула Quegan–Yu, граничные значения окон и выбор кадров. |
+| `tests/test_sar_pipeline.py` | 1–73 | Передача временного стека и исключение контрольного сезона из pipeline-входа. |
+| `tests/test_temporal_holdout.py` | 1–41 | Правило выбора независимой даты и граничные случаи. |
 | `tests/test_sheet_payloads.py` | 1–23 | Порядок и точность CSV-строк для Google Sheets. |
 
 ## Порядок таблиц
@@ -47,7 +49,7 @@
 
 ## Расчёт и синхронизация
 
-Основная сводка агрегируется из `all_scenes_eval_results.json` в `overall_average_eval_results.json`; перед этим средние сверяются кодом по сценам. Отдельно проверяются значения, сохранённые в HTML cache, после обязательной пересборки. В live pipeline сервер передаёт независимый сезонный кадр в Judge 2, а не использует J-invariant fallback при наличии второй даты.
+Основная сводка агрегируется из `all_scenes_eval_results.json` в `overall_average_eval_results.json`; перед этим средние сверяются кодом по сценам. Отдельно проверяются значения, сохранённые в HTML cache, после обязательной пересборки. Для temporal-фильтра следующий доступный сезон убирается из входного стека и передаётся Судье 2 как независимая исходная ссылка. Порядок оставшихся сезонов сохраняется при выборе `temporal_count`.
 
 `execute_sheet_update.py` сначала пишет main benchmark CSV и перечитывает их. `google_sheets_sync.py` передаёт значения через Google Sheets API, затем читает диапазон обратно и сверяет каждую ячейку с CSV. Доступ к листу не зависит от браузера. Все листы, не переданные скрипту, сохраняются.
 

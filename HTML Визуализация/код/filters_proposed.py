@@ -40,7 +40,12 @@ def _spatial_boxcar(img: np.ndarray, win: int = 7) -> np.ndarray:
     return np.maximum(mean, 1e-8)
 
 
-def _select_temporal_indices(count: int, target_index: int, temporal_count: int) -> list[int]:
+def _select_temporal_indices(
+    count: int,
+    target_index: int,
+    temporal_count: int,
+    temporal_positions: Optional[list[int]] = None,
+) -> list[int]:
     """Берёт target date и ближайшие даты; 0 означает весь стек."""
     if count <= 0:
         return []
@@ -49,7 +54,11 @@ def _select_temporal_indices(count: int, target_index: int, temporal_count: int)
     if isinstance(temporal_count, bool) or int(temporal_count) != temporal_count or temporal_count < 0:
         raise ValueError("temporal_count должен быть целым числом >= 0; 0 означает все доступные даты")
     selected_count = count if int(temporal_count) == 0 else min(int(temporal_count), count)
-    nearest = sorted(range(count), key=lambda idx: (abs(idx - target_index), idx))[:selected_count]
+    positions = list(range(count)) if temporal_positions is None else list(temporal_positions)
+    if len(positions) != count or any(isinstance(value, bool) or int(value) != value or value < 0 for value in positions):
+        raise ValueError("temporal_positions должен содержать один неотрицательный целый индекс на каждый кадр")
+    target_position = positions[target_index]
+    nearest = sorted(range(count), key=lambda idx: (abs(positions[idx] - target_position), positions[idx], idx))[:selected_count]
     return sorted(nearest)
 
 
@@ -59,6 +68,7 @@ def _apply_quegan_yu_1ch(
     win: int = 7,
     temporal_count: int = 0,
     temporal_target_index: Optional[int] = None,
+    temporal_positions: Optional[list[int]] = None,
 ) -> np.ndarray:
     """Вычисляет многовременной фильтр Квегана-Ю для одного канала:
     I_hat_k = (<I_k> / M) * sum_{m=1}^M (I_m / <I_m>)
@@ -82,7 +92,7 @@ def _apply_quegan_yu_1ch(
         if isinstance(temporal_target_index, bool) or int(temporal_target_index) != temporal_target_index:
             raise ValueError("temporal_target_index должен быть целым числом")
         target_index = int(temporal_target_index)
-    indices = _select_temporal_indices(len(stack), target_index, temporal_count)
+    indices = _select_temporal_indices(len(stack), target_index, temporal_count, temporal_positions)
     mean_k = _spatial_boxcar(img_c, win=win)
     norm_sum = np.zeros_like(img_c, dtype=np.float64)
 
@@ -115,10 +125,17 @@ def filter_quegan_yu(
     win: int = 7,
     temporal_count: int = 0,
     temporal_target_index: Optional[int] = None,
+    temporal_positions: Optional[list[int]] = None,
     **kwargs
 ) -> Tuple[np.ndarray, np.ndarray]:
-    out_vv = _apply_quegan_yu_1ch(vv, temporal_stack_vv, win=win, temporal_count=temporal_count, temporal_target_index=temporal_target_index)
-    out_vh = _apply_quegan_yu_1ch(vh, temporal_stack_vh, win=win, temporal_count=temporal_count, temporal_target_index=temporal_target_index)
+    out_vv = _apply_quegan_yu_1ch(
+        vv, temporal_stack_vv, win=win, temporal_count=temporal_count,
+        temporal_target_index=temporal_target_index, temporal_positions=temporal_positions,
+    )
+    out_vh = _apply_quegan_yu_1ch(
+        vh, temporal_stack_vh, win=win, temporal_count=temporal_count,
+        temporal_target_index=temporal_target_index, temporal_positions=temporal_positions,
+    )
     return out_vv, out_vh
 
 

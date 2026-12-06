@@ -40,6 +40,16 @@ class QueganYuTests(unittest.TestCase):
         )
         np.testing.assert_allclose(result, expected, rtol=1e-6, atol=1e-6)
 
+    def test_temporal_positions_preserve_original_date_order_after_holdout(self):
+        selected = filters_proposed._select_temporal_indices(
+            count=3, target_index=1, temporal_count=2, temporal_positions=[0, 1, 3]
+        )
+        self.assertEqual(selected, [0, 1])
+        with self.assertRaises(ValueError):
+            filters_proposed._select_temporal_indices(
+                count=3, target_index=1, temporal_count=2, temporal_positions=[0, 1]
+            )
+
     def test_invalid_window_and_count_raise(self):
         image = np.ones((3, 3), dtype=np.float32)
         with self.assertRaises(ValueError):

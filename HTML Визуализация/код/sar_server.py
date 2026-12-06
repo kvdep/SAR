@@ -40,6 +40,7 @@ try:
     )
     import filters_suite
     import filters_proposed
+    from .temporal_holdout import split_temporal_holdout
 except ImportError:
     from config import (
         ROOT_DIR, DATA_DIR, DATA_CACHE_DIR, PAPER_DIR, WEIGHTS_DIR,
@@ -52,6 +53,7 @@ except ImportError:
     )
     import filters_suite
     import filters_proposed
+    from temporal_holdout import split_temporal_holdout
 
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 print(f"[СЕРВЕР] Вычислительное устройство: {device}")
@@ -126,7 +128,7 @@ _TEMPORAL_ARRAY_CACHE: Dict[str, Tuple[List[str], List[np.ndarray], List[np.ndar
 
 
 def load_pipeline_temporal_stack(scene_id: str, scene_spec: Any, season: str, current_vv: np.ndarray, current_vh: np.ndarray):
-    """Загружает сезонный стек в фиксированном порядке и включает выбранную дату."""
+    """Оставляет следующий сезон вне фильтрационного стека как независимую ссылку Judge 2."""
     if scene_id not in _TEMPORAL_ARRAY_CACHE:
         names: List[str] = []
         stack_vv: List[np.ndarray] = []
@@ -162,7 +164,13 @@ def load_pipeline_temporal_stack(scene_id: str, scene_spec: Any, season: str, cu
         aligned_vh.append(arr_vh)
     aligned_vv[target_index] = current_vv.astype(np.float32, copy=True)
     aligned_vh[target_index] = current_vh.astype(np.float32, copy=True)
-    return names, np.stack(aligned_vv), np.stack(aligned_vh), target_index
+    input_names, reference_name = split_temporal_holdout(names, season)
+    reference_vv = aligned_vv[names.index(reference_name)].copy() if reference_name is not None else None
+    input_vv = [aligned_vv[names.index(name)] for name in input_names]
+    input_vh = [aligned_vh[names.index(name)] for name in input_names]
+    temporal_positions = [names.index(name) for name in input_names]
+    input_target_index = input_names.index(season)
+    return input_names, np.stack(input_vv), np.stack(input_vh), input_target_index, reference_vv, temporal_positions
 
 
 def pipeline_requires_temporal_stack(stages: List[Any]) -> bool:
@@ -185,6 +193,7 @@ def execute_pipeline(
     temporal_stack_vv: Optional[np.ndarray] = None,
     temporal_stack_vh: Optional[np.ndarray] = None,
     temporal_target_index: Optional[int] = None,
+    temporal_positions: Optional[List[int]] = None,
 ) -> Tuple[np.ndarray, np.ndarray]:
     """Выполняет стадии; при наличии сезонного стека синхронно обновляет каждую дату."""
     curr_vv = im_vv.copy()
@@ -208,6 +217,13 @@ def execute_pipeline(
         if not 0 <= temporal_target_index < len(stack_vv):
             raise ValueError("temporal_target_index вне диапазона temporal_stack")
         temporal_target_index = int(temporal_target_index)
+        positions = list(range(len(stack_vv))) if temporal_positions is None else list(temporal_positions)
+        if len(positions) != len(stack_vv) or any(
+            isinstance(value, bool) or int(value) != value or value < 0 for value in positions
+        ):
+            raise ValueError("temporal_positions должен содержать один неотрицательный целый индекс на каждый кадр")
+    else:
+        positions = []
 
     for s in stages:
         if isinstance(s, dict):
@@ -234,6 +250,8 @@ def execute_pipeline(
                         "temporal_stack_vh": stack_vh,
                         "temporal_target_index": idx,
                     }
+                    if filter_key == "quegan_yu":
+                        stage_kwargs["temporal_positions"] = positions
                     out_vv, out_vh = spec.execute(source_vv, source_vh, **stage_kwargs)
                     next_vv.append(out_vv)
                     next_vh.append(out_vh)
@@ -321,7 +339,8 @@ class SARRequestHandler(SimpleHTTPRequestHandler):
                     sc = SCENES_REGISTRY[target_id]
                     vv_in, vh_in, bbox, vv_gt, vh_gt = load_scene_rasters(sc, temporal_key=season)
 
-                    temporal_names, temporal_vv, temporal_vh, temporal_target_index = load_pipeline_temporal_stack(
+                    (temporal_names, temporal_vv, temporal_vh, temporal_target_index,
+                     ref2_vv, temporal_positions) = load_pipeline_temporal_stack(
                         target_id, sc, season, vv_in, vh_in
                     )
                     needs_temporal_stack = pipeline_requires_temporal_stack(stages)
@@ -332,6 +351,7 @@ class SARRequestHandler(SimpleHTTPRequestHandler):
                             temporal_stack_vv=temporal_vv if needs_temporal_stack else None,
                             temporal_stack_vh=temporal_vh if needs_temporal_stack else None,
                             temporal_target_index=temporal_target_index if needs_temporal_stack else None,
+                            temporal_positions=temporal_positions if needs_temporal_stack else None,
                         )
                     else:
                         filt_vv = vv_in.copy()
@@ -353,8 +373,6 @@ class SARRequestHandler(SimpleHTTPRequestHandler):
                     else:  # "vv"
                         b64 = array_to_png_base64(vv_db, -25.0, 0.0)
 
-                    ref2_index = (temporal_target_index + 1) % len(temporal_names) if len(temporal_names) > 1 else None
-                    ref2_vv = temporal_vv[ref2_index] if ref2_index is not None else None
                     m = compute_metrics(
                         vv_in, filt_vv,
                         gt_lin=(vv_gt if season == "spring" else None),

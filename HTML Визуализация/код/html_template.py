@@ -1113,7 +1113,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
             if ('temporal_count' in kw) {
                 controlsHtml += `
                     <div class="kwarg-row">
-                        <span class="kwarg-label">Число дат (0 — все доступные):</span>
+                        <span class="kwarg-label">Число дат (0 — все, кроме ссылки Судьи 2):</span>
                         <input type="number" step="1" min="0" max="64" class="kwarg-input" style="width: 58px;" value="${kw.temporal_count}" onchange="updateStageKwarg(${idx}, 'temporal_count', parseInt(this.value), '${mode}')">
                     </div>
                 `;

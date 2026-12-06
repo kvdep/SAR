@@ -41,6 +41,7 @@ try:
         benchmark_filter
     )
     from .html_template import HTML_TEMPLATE
+    from .temporal_holdout import split_temporal_holdout
     import filters_suite
     import filters_proposed
 except ImportError:
@@ -55,6 +56,7 @@ except ImportError:
         benchmark_filter
     )
     from html_template import HTML_TEMPLATE
+    from temporal_holdout import split_temporal_holdout
     import filters_suite
     import filters_proposed
 
@@ -194,6 +196,7 @@ def _scene_cache_fingerprint(scene: Any) -> str:
         os.path.join(os.path.dirname(__file__), "filters_suite.py"),
         os.path.join(os.path.dirname(__file__), "filters_proposed.py"),
         os.path.join(os.path.dirname(__file__), "html_template.py"),
+        os.path.join(os.path.dirname(__file__), "temporal_holdout.py"),
     )
     code_hashes = {
         os.path.basename(path): file_sha256(path)
@@ -341,22 +344,19 @@ def main():
 
             # Поиск независимой второй даты для кросс-валидации риска MSE (Судья 2)
             ref2_vv = None
-            if s_data is not None:
-                available_seasons = [s for s in ["winter", "spring", "summer", "autumn"] if f"{s}_vv" in s_data]
-                if t_key in available_seasons:
-                    target_pos = available_seasons.index(t_key)
-                    alt_seasons = [available_seasons[(target_pos + offset) % len(available_seasons)]
-                                   for offset in range(1, len(available_seasons))]
-                else:
-                    alt_seasons = available_seasons
-                if alt_seasons:
-                    ref2_vv = s_data[f"{alt_seasons[0]}_vv"]
+            input_seasons, reference_season = split_temporal_holdout(stack_names, t_key)
+            season_indices = {name: index for index, name in enumerate(stack_names)}
+            temporal_positions = [season_indices[name] for name in input_seasons]
+            if reference_season is not None:
+                ref2_vv = s_data[f"{reference_season}_vv"]
 
             # Приведение многовременного стека к пространственному размеру текущего среза
             H_curr, W_curr = vv_raw.shape
             cur_stack_vv = []
             cur_stack_vh = []
-            for im_v, im_h in zip(stack_vv, stack_vh):
+            for season_name in input_seasons:
+                season_index = season_indices[season_name]
+                im_v, im_h = stack_vv[season_index], stack_vh[season_index]
                 arr_v = im_v
                 arr_h = im_h
                 if arr_v.shape != (H_curr, W_curr):
@@ -383,15 +383,20 @@ def main():
             # Запуск каждого зарегистрированного фильтра
             for p_id, spec in all_filters.items():
                 t0_exec = time.perf_counter()
-                out_vv, out_vh = spec.execute(
-                    vv_raw, vh_raw,
-                    temporal_stack_vv=cur_stack_vv,
-                    temporal_stack_vh=cur_stack_vh
-                )
+                filter_kwargs = {
+                    "temporal_stack_vv": cur_stack_vv,
+                    "temporal_stack_vh": cur_stack_vh,
+                }
+                if p_id == "quegan_yu" and temporal_target_index is not None:
+                    filter_kwargs["temporal_target_index"] = temporal_target_index
+                    filter_kwargs["temporal_positions"] = temporal_positions
+                out_vv, out_vh = spec.execute(vv_raw, vh_raw, **filter_kwargs)
                 t1_exec = time.perf_counter()
                 exec_time_ms = (t1_exec - t0_exec) * 1000.0
 
                 vv_db = 10.0 * np.log10(np.maximum(out_vv, 1e-6))
+            temporal_target_index = input_seasons.index(t_key) if t_key in input_seasons else None
+
                 vh_db = 10.0 * np.log10(np.maximum(out_vh, 1e-6))
                 ratio_db = vv_db - vh_db
                 res_ratio = vv_raw / np.maximum(out_vv, 1e-8) if p_id != "raw" else np.ones_like(vv_raw)

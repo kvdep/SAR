@@ -6,6 +6,7 @@ from __future__ import annotations
 import csv
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -31,6 +32,7 @@ from config import SCENES_REGISTRY, load_scene_rasters
 from filter_registry import FilterRegistry, compute_metrics
 import filters_proposed
 import filters_suite
+from temporal_holdout import split_temporal_holdout
 
 
 QY_WINDOWS = (1, 3, 5, 7, 9, 11, 15, 21, 31, 51, 101, 201, 401, 801, 1023, 2047, 4095)
@@ -50,7 +52,8 @@ METRIC_COLUMNS = (
 )
 BASE_FIELDS = ("run_id", "git_commit", "device", "scene_id", "season", "scope")
 QY_FIELDS = BASE_FIELDS + (
-    "win", "temporal_count_requested", "temporal_count_used", "selected_seasons", "elapsed_seconds",
+    "win", "temporal_count_requested", "temporal_count_used", "selected_seasons",
+    "judge2_reference_season", "elapsed_seconds",
 ) + METRIC_COLUMNS
 MERLIN_FIELDS = BASE_FIELDS + (
     "patch_size_requested", "overlap_requested", "crop_px", "tile_count_per_channel",
@@ -116,16 +119,28 @@ def _load_spring_data(scene_id: str):
     scene = SCENES_REGISTRY[scene_id]
     vv, vh, _, gt_vv, _ = load_scene_rasters(scene, temporal_key="spring")
     with np.load(scene.seasons_file) as season_data:
-        season_names = [name for name in SEASON_ORDER if f"{name}_vv" in season_data and f"{name}_vh" in season_data]
+        available_seasons = [name for name in SEASON_ORDER if f"{name}_vv" in season_data and f"{name}_vh" in season_data]
+        if "spring" not in available_seasons:
+            raise ValueError(f"В сцене {scene_id} нет spring в сезонном стеке")
+        season_names, reference_season = split_temporal_holdout(available_seasons, "spring")
+        temporal_positions = [available_seasons.index(name) for name in season_names]
         stack_vv = [season_data[f"{name}_vv"].astype(np.float32) for name in season_names]
         stack_vh = [season_data[f"{name}_vh"].astype(np.float32) for name in season_names]
+        ref2_vv = season_data[f"{reference_season}_vv"].astype(np.float32) if reference_season else None
     if "spring" not in season_names:
         raise ValueError(f"В сцене {scene_id} нет spring в сезонном стеке")
+    if reference_season is not None and reference_season in season_names:
+        raise AssertionError(f"Judge 2 reference {reference_season} также попала во вход QY для {scene_id}")
     if any(frame.shape != vv.shape for frame in stack_vv + stack_vh):
         raise ValueError(f"Сезонные кадры сцены {scene_id} не выровнены с spring")
+    if ref2_vv is not None and ref2_vv.shape != vv.shape:
+        raise ValueError(f"Judge 2 reference сцены {scene_id} не выровнена с spring")
     target_index = season_names.index("spring")
-    ref2_vv = stack_vv[season_names.index("summer")] if "summer" in season_names else None
-    return scene, vv.astype(np.float32), vh.astype(np.float32), gt_vv, ref2_vv, season_names, np.stack(stack_vv), np.stack(stack_vh), target_index
+    return (
+        scene, vv.astype(np.float32), vh.astype(np.float32), gt_vv, ref2_vv,
+        season_names, np.stack(stack_vv), np.stack(stack_vh), target_index,
+        reference_season, temporal_positions,
+    )
 
 
 def _crop_center(image: np.ndarray, size: int) -> np.ndarray:
@@ -209,14 +224,18 @@ def run_qy_ablation(output_dir: str, run_id: str, commit: str, device_name: str)
     rows: List[Dict[str, Any]] = []
     output_path = os.path.join(output_dir, "quegan_yu_detail.csv")
     for scene_number, scene_id in enumerate(SCENE_IDS, 1):
-        scene, vv, vh, gt, ref2, season_names, stack_vv, stack_vh, target_index = _load_spring_data(scene_id)
+        (scene, vv, vh, gt, ref2, season_names, stack_vv, stack_vh, target_index,
+         reference_season, temporal_positions) = _load_spring_data(scene_id)
         for win in QY_WINDOWS:
             for requested_count in QY_TEMPORAL_COUNTS:
-                used_indices = filters_proposed._select_temporal_indices(len(season_names), target_index, requested_count)
+                used_indices = filters_proposed._select_temporal_indices(
+                    len(season_names), target_index, requested_count, temporal_positions
+                )
                 started = time.perf_counter()
                 out_vv, _ = spec.execute(
                     vv, vh, temporal_stack_vv=stack_vv, temporal_stack_vh=stack_vh,
-                    temporal_target_index=target_index, win=win, temporal_count=requested_count,
+                    temporal_target_index=target_index, temporal_positions=temporal_positions,
+                    win=win, temporal_count=requested_count,
                 )
                 elapsed = time.perf_counter() - started
                 row = {
@@ -225,6 +244,7 @@ def run_qy_ablation(output_dir: str, run_id: str, commit: str, device_name: str)
                     "win": win, "temporal_count_requested": requested_count,
                     "temporal_count_used": len(used_indices),
                     "selected_seasons": ";".join(season_names[idx] for idx in used_indices),
+                    "judge2_reference_season": reference_season,
                     "elapsed_seconds": elapsed,
                     **_metric_values(vv, out_vv, gt, ref2),
                 }
@@ -242,6 +262,18 @@ def run_qy_ablation(output_dir: str, run_id: str, commit: str, device_name: str)
             raise AssertionError(f"QY: окно win меняет результат при temporal_count=1 для {scene_id}")
         if not _same_metric_values(by_count[0][0], by_count[4][0]):
             raise AssertionError(f"QY: temporal_count=0 и temporal_count=4 должны совпадать для {scene_id}")
+        for win in QY_WINDOWS:
+            same_window = {
+                count: next(row for row in scene_rows if row["win"] == win and row["temporal_count_requested"] == count)
+                for count in (3, 4, 0)
+            }
+            if not (
+                _same_metric_values(same_window[3], same_window[4])
+                and _same_metric_values(same_window[4], same_window[0])
+            ):
+                raise AssertionError(
+                    f"QY: temporal_count 3, 4 и 0 должны совпадать при win={win} после holdout-ссылки для {scene_id}"
+                )
     return rows
 
 
@@ -333,8 +365,28 @@ def main() -> None:
         manifest["qy_rows"] = len(qy_rows)
         manifest["status"] = "qy_complete_merlin_running"
         _atomic_write_json(manifest_path, manifest)
-        merlin_rows = run_merlin_ablation(output_dir, run_id, commit, device_name)
-        manifest["merlin_rows"] = len(merlin_rows)
+        merlin_source = os.environ.get("SAR_ABLATION_MERLIN_SOURCE", "").strip()
+        if merlin_source:
+            source_dir = os.path.abspath(merlin_source)
+            required_files = ("merlin_detail.csv", "merlin_summary.csv")
+            for filename in required_files:
+                source_path = os.path.join(source_dir, filename)
+                if not os.path.isfile(source_path):
+                    raise FileNotFoundError(f"Нет готового MERLIN CSV для переноса: {source_path}")
+                shutil.copy2(source_path, os.path.join(output_dir, filename))
+            source_manifest = os.path.join(os.path.dirname(source_dir), "latest_run.json")
+            manifest["merlin_source_dir"] = os.path.relpath(source_dir, PROJECT_DIR)
+            if os.path.isfile(source_manifest):
+                with open(source_manifest, "r", encoding="utf-8") as handle:
+                    source_metadata = json.load(handle)
+                manifest["merlin_source_run_id"] = source_metadata.get("run_id")
+                manifest["merlin_source_git_commit"] = source_metadata.get("git_commit")
+            print(f"Перенесены исходные MERLIN CSV: {manifest.get('merlin_source_run_id', source_dir)}", flush=True)
+            with open(os.path.join(output_dir, "merlin_detail.csv"), encoding="utf-8-sig") as handle:
+                manifest["merlin_rows"] = sum(1 for _ in handle) - 1
+        else:
+            merlin_rows = run_merlin_ablation(output_dir, run_id, commit, device_name)
+            manifest["merlin_rows"] = len(merlin_rows)
         manifest["status"] = "complete"
         _atomic_write_json(manifest_path, manifest)
         print(f"CSV: {output_dir}; QY строк={len(qy_rows)}, MERLIN строк={len(merlin_rows)}", flush=True)
