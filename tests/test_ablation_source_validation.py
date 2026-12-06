@@ -1,6 +1,9 @@
 import os
 import sys
+import json
+import tempfile
 import unittest
+from pathlib import Path
 
 CODE_DIR = os.path.join(
     os.path.dirname(os.path.dirname(__file__)), "HTML Визуализация", "код"
@@ -34,6 +37,16 @@ class MerlinSourceValidationTests(unittest.TestCase):
         rows[-1]["git_commit"] = "different"
         with self.assertRaises(ValueError):
             run_filter_ablation._validate_merlin_source_rows(rows)
+
+    def test_run_manifest_is_archived_and_latest_pointer_is_updated(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output_dir = Path(directory) / "run"
+            output_dir.mkdir()
+            latest = Path(directory) / "latest_run.json"
+            manifest = {"run_id": "run-1", "status": "complete"}
+            run_filter_ablation._persist_manifest(str(output_dir), str(latest), manifest)
+            self.assertEqual(json.loads((output_dir / "manifest.json").read_text(encoding="utf-8")), manifest)
+            self.assertEqual(json.loads(latest.read_text(encoding="utf-8")), manifest)
 
 
 if __name__ == "__main__":

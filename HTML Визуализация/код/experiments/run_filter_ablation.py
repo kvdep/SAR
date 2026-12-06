@@ -115,6 +115,12 @@ def _atomic_write_json(path: str, payload: Mapping[str, Any]) -> None:
             os.remove(temporary_path)
 
 
+def _persist_manifest(output_dir: str, latest_path: str, manifest: Mapping[str, Any]) -> None:
+    """Сохраняет историю конкретного запуска и актуальный указатель на него."""
+    _atomic_write_json(os.path.join(output_dir, "manifest.json"), manifest)
+    _atomic_write_json(latest_path, manifest)
+
+
 def _load_spring_data(scene_id: str):
     scene = SCENES_REGISTRY[scene_id]
     vv, vh, _, gt_vv, _ = load_scene_rasters(scene, temporal_key="spring")
@@ -363,6 +369,7 @@ def main() -> None:
         "git_commit": commit,
         "device": device_name,
         "output_dir": os.path.relpath(output_dir, PROJECT_DIR),
+        "judge2_reference_policy": "next_available_season_excluded_from_temporal_filter_input",
         "q_y_settings": {"windows": list(QY_WINDOWS), "temporal_counts": list(QY_TEMPORAL_COUNTS)},
         "merlin_settings": {
             "small_crop_patches": list(MERLIN_SMALL_PATCHES),
@@ -375,13 +382,13 @@ def main() -> None:
         },
         "scene_ids": list(SCENE_IDS),
     }
-    _atomic_write_json(manifest_path, manifest)
+    _persist_manifest(output_dir, manifest_path, manifest)
     try:
         print(f"Эксперимент {run_id}; устройство: {device_name}; сцен: {len(SCENE_IDS)}", flush=True)
         qy_rows = run_qy_ablation(output_dir, run_id, commit, device_name)
         manifest["qy_rows"] = len(qy_rows)
         manifest["status"] = "qy_complete_merlin_running"
-        _atomic_write_json(manifest_path, manifest)
+        _persist_manifest(output_dir, manifest_path, manifest)
         merlin_source = os.environ.get("SAR_ABLATION_MERLIN_SOURCE", "").strip()
         if merlin_source:
             source_dir = os.path.abspath(merlin_source)
@@ -403,12 +410,12 @@ def main() -> None:
             merlin_rows = run_merlin_ablation(output_dir, run_id, commit, device_name)
             manifest["merlin_rows"] = len(merlin_rows)
         manifest["status"] = "complete"
-        _atomic_write_json(manifest_path, manifest)
+        _persist_manifest(output_dir, manifest_path, manifest)
         print(f"CSV: {output_dir}; QY строк={len(qy_rows)}, MERLIN строк={len(merlin_rows)}", flush=True)
     except Exception as error:
         manifest["status"] = "failed"
         manifest["error"] = f"{type(error).__name__}: {error}"
-        _atomic_write_json(manifest_path, manifest)
+        _persist_manifest(output_dir, manifest_path, manifest)
         raise
 
 
