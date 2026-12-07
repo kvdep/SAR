@@ -7,6 +7,7 @@ from scipy import special
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(__file__)), "HTML Визуализация", "код"))
 from filter_registry import compute_metrics, estimate_looks_from_var, trigamma
+from metrics_methodology import get_methodology_rows
 
 
 class MetricCalculationTests(unittest.TestCase):
@@ -26,6 +27,11 @@ class MetricCalculationTests(unittest.TestCase):
 
         self.assertEqual(result["judge2_mse_ln"], round(expected_mse, 4))
         self.assertEqual(result["judge2_rmse_pct"], round(expected_rmse, 2))
+
+    def test_sheets_methodology_rmse_formula_matches_implementation(self):
+        rows = get_methodology_rows()
+        rmse_row = next(row for row in rows if row[0] == "Судья 2: RMSE (%)")
+        self.assertEqual(rmse_row[1], "RMSE(%) = 100 * sqrt(max(MSE_ln, 0))")
 
     def test_bias_uses_mean_ratio_in_db(self):
         raw = np.full((12, 12), 2.0, dtype=np.float32)

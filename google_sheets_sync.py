@@ -339,7 +339,7 @@ def sync_google_sheets(
         for rule_index in reversed(range(len(old_rules))):
             format_requests.append({"deleteConditionalFormatRule": {"sheetId": sheet_id, "index": rule_index}})
         format_requests.extend(_format_requests(sheet_id, title, rows))
-        print(f"Записан и прочитан лист '{title}': {row_count}×{column_count}, ячеек сверено={results[title][1]}")
+        print(f"Записан и прочитан лист '{title}': {row_count}x{column_count}, ячеек сверено={results[title][1]}")
 
     for title in remove_titles:
         sheet = sheet_by_title.get(title)
