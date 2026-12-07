@@ -2009,7 +2009,16 @@ HTML_TEMPLATE = """<!DOCTYPE html>
             const metricsB = (isCustomBActive && customBMetrics) ? customBMetrics : (pipeB.metrics || {});
 
             const allMetricDefs = [
-                // 1. Классические локальные метрики
+                // Приоритет диагностики: вердикт Судьи 1, RMSE, MSE_ln, затем остальные поля.
+                { key: 'judge1_status', name: 'Судья 1: Статус', group: 'judges', format: v => v ? `<span style="padding:2px 6px; border-radius:3px; font-weight:bold; ${v==='PASS'?'background:#00e676;color:#000':'background:#ff5252;color:#fff'}">${v}</span>` : '-' },
+                { key: 'judge2_rmse_pct', name: 'Судья 2: RMSE (%)', group: 'judges', format: v => typeof v === 'number' ? v.toFixed(2) + '%' : (v || '-') },
+                { key: 'judge2_mse_ln', name: 'Судья 2: Риск MSE ln', group: 'judges', format: v => typeof v === 'number' ? v.toFixed(4) : (v || '-') },
+                { key: 'judge1_bias_db', name: 'Судья 1: Bias r (дБ)', group: 'judges', format: v => typeof v === 'number' ? v.toFixed(3) : (v || '-') },
+                { key: 'judge1_var_ln_r', name: 'Судья 1: Var(ln r)', group: 'judges', format: v => typeof v === 'number' ? v.toFixed(4) : (v || '-') },
+                { key: 'judge1_psi1_target', name: 'Судья 1: Цель ψ₁(L)', group: 'judges', format: v => typeof v === 'number' ? v.toFixed(4) : (v || '-') },
+                { key: 'judge1_d_rho', name: 'Судья 1: Δρ(1) (автокорр.)', group: 'judges', format: v => typeof v === 'number' ? (v > 0 ? '+' : '') + v.toFixed(4) : (v || '-') },
+                { key: 'looks_est', name: 'Оценка L (взгляды)', group: 'judges', format: v => typeof v === 'number' ? v.toFixed(2) : (v || '-') },
+                // Классические и эталонные метрики идут после полей судей.
                 { key: 'enl', name: 'ENL (Гладкость)', group: 'classic', format: v => typeof v === 'number' ? v.toFixed(2) : (v || '-') },
                 { key: 'epi', name: 'EPI (Границы)', group: 'classic', format: v => typeof v === 'number' ? v.toFixed(3) : (v || '-') },
                 { key: 'bias_db', name: 'Bias (дБ)', group: 'classic', format: v => typeof v === 'number' ? v.toFixed(3) : (v || '-') },
@@ -2020,16 +2029,6 @@ HTML_TEMPLATE = """<!DOCTYPE html>
                 { key: 'psnr', name: 'PSNR vs GT (дБ)', group: 'classic', format: v => typeof v === 'number' ? v.toFixed(2) : (v || '-') },
                 { key: 'ssim', name: 'SSIM vs GT', group: 'classic', format: v => typeof v === 'number' ? v.toFixed(3) : (v || '-') },
                 { key: 'time_ms', name: 'Время работы (мс)', group: 'classic', format: v => typeof v === 'number' ? v.toFixed(2) + ' мс' : (v || '-') },
-
-                // 2. Система Трех Судей
-                { key: 'looks_est', name: 'Оценка L (взгляды)', group: 'judges', format: v => typeof v === 'number' ? v.toFixed(2) : (v || '-') },
-                { key: 'judge1_status', name: 'Судья 1: Статус', group: 'judges', format: v => v ? `<span style="padding:2px 6px; border-radius:3px; font-weight:bold; ${v==='PASS'?'background:#00e676;color:#000':'background:#ff5252;color:#fff'}">${v}</span>` : '-' },
-                { key: 'judge1_bias_db', name: 'Судья 1: Bias r (дБ)', group: 'judges', format: v => typeof v === 'number' ? v.toFixed(3) : (v || '-') },
-                { key: 'judge1_var_ln_r', name: 'Судья 1: Var(ln r)', group: 'judges', format: v => typeof v === 'number' ? v.toFixed(4) : (v || '-') },
-                { key: 'judge1_psi1_target', name: 'Судья 1: Цель ψ₁(L)', group: 'judges', format: v => typeof v === 'number' ? v.toFixed(4) : (v || '-') },
-                { key: 'judge1_d_rho', name: 'Судья 1: Δρ(1) (автокорр.)', group: 'judges', format: v => typeof v === 'number' ? (v > 0 ? '+' : '') + v.toFixed(4) : (v || '-') },
-                { key: 'judge2_mse_ln', name: 'Судья 2: Риск MSE ln', group: 'judges', format: v => typeof v === 'number' ? v.toFixed(4) : (v || '-') },
-                { key: 'judge2_rmse_pct', name: 'Судья 2: RMSE (%)', group: 'judges', format: v => typeof v === 'number' ? v.toFixed(2) + '%' : (v || '-') },
             ];
 
             const metricDefs = allMetricDefs.filter(m => {
