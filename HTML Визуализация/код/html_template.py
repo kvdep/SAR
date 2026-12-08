@@ -1491,7 +1491,8 @@ HTML_TEMPLATE = """<!DOCTYPE html>
             const timeoutId = setTimeout(() => controller.abort(), 120000);
 
             try {
-                const res = await fetch('http://localhost:8080/api/pipeline', {
+                const apiBase = window.location.protocol.startsWith('http') ? window.location.origin : 'http://localhost:8080';
+                const res = await fetch(`${apiBase}/api/pipeline`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify(reqBody),
@@ -1569,7 +1570,8 @@ HTML_TEMPLATE = """<!DOCTYPE html>
             const timeoutId = setTimeout(() => controller.abort(), 120000);
 
             try {
-                const res = await fetch('http://localhost:8080/api/pipeline', {
+                const apiBase = window.location.protocol.startsWith('http') ? window.location.origin : 'http://localhost:8080';
+                const res = await fetch(`${apiBase}/api/pipeline`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify(reqBody),

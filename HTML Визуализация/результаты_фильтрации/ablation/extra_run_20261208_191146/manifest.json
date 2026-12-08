@@ -1,0 +1,31 @@
+{
+  "run_id": "20261208_191146",
+  "status": "complete",
+  "git_commit": "c026f24",
+  "device": "cuda (NVIDIA GeForce RTX 4070 Laptop GPU)",
+  "output_dir": "HTML Визуализация\\результаты_фильтрации\\ablation\\extra_run_20261208_191146",
+  "methods": [
+    "bilateral",
+    "guided_nlm",
+    "joint_ftv",
+    "mulog_tv",
+    "ppb_gamma",
+    "restormer",
+    "sdd_ql",
+    "srad",
+    "tau_p",
+    "wavelet_bayes"
+  ],
+  "configs_per_scene": 218,
+  "scene_ids": [
+    "benevento",
+    "rome",
+    "serre_poncon",
+    "forest",
+    "city",
+    "water",
+    "desert",
+    "mountain"
+  ],
+  "total_rows": 1744
+}
