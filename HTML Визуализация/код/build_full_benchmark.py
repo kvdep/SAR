@@ -221,8 +221,8 @@ def _scene_cache_fingerprint(scene: Any) -> str:
         "code_sha256": code_hashes,
         "model_weights": weight_files,
         "runtime": {"numpy": np.__version__, "torch": str(torch.__version__), "device": str(device)},
-        "gis_max_dim": os.environ.get("SAR_GIS_MAX_DIM", "768"),
-        "gis_quality": os.environ.get("SAR_GIS_QUALITY", "58"),
+        "gis_max_dim": os.environ.get("SAR_GIS_MAX_DIM", "720"),
+        "gis_quality": os.environ.get("SAR_GIS_QUALITY", "52"),
         "webp_quality": WEBP_QUALITY,
     }
     encoded = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
@@ -403,11 +403,11 @@ def main():
             pt_mask = (vv_raw > (mu_raw + 4.0 * std_raw)).astype(np.float32)
 
             # Пространственное разрешение и качество сжатия WebP для слоев карты.
-            # Дефолт 768px при q58: высокое разрешение без превышения лимита строки V8 (~512 МБ).
-            gis_max_dim_default = 768
+            # Дефолт 720px при q52: высокая четкость при суммарном data.js ~410 MiB (< 512 MiB V8).
+            gis_max_dim_default = 720
             raw_gis_max_dim = int(os.environ.get("SAR_GIS_MAX_DIM", str(gis_max_dim_default)))
             GIS_MAX_DIM = raw_gis_max_dim if raw_gis_max_dim > 0 else None
-            GIS_QUALITY = int(os.environ.get("SAR_GIS_QUALITY", "58"))
+            GIS_QUALITY = int(os.environ.get("SAR_GIS_QUALITY", "52"))
 
             # Сохранение маски точечных отражателей 1 раз на срез (устранение 350+ дубликатов)
             pt_mask_b64 = array_to_webp_base64(pt_mask, 0.0, 1.0, cmap_name="hot", quality=GIS_QUALITY, max_dim=GIS_MAX_DIM)
