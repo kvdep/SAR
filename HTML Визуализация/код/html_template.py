@@ -78,8 +78,8 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         }
         .tab-btn {
             flex: 1;
-            padding: 8px 6px;
-            font-size: 0.76rem;
+            padding: 7px 4px;
+            font-size: 0.72rem;
             font-weight: 700;
             border-radius: 6px;
             border: 1px solid transparent;
@@ -88,6 +88,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
             color: #9fa8da;
             transition: all 0.2s ease;
             text-align: center;
+            white-space: nowrap;
         }
         .tab-btn:hover {
             background: #252532;
@@ -448,8 +449,9 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         <h1>Sentinel-1 SAR Анализатор</h1>
 
         <div class="mode-tab-bar">
-            <button id="mode-tab-gis" class="tab-btn active" onclick="switchMode('gis')">🗺️ Гео-карты (Sentinel-1)</button>
-            <button id="mode-tab-bench" class="tab-btn" onclick="switchMode('bench')">📚 Эталоны (arXiv)</button>
+            <button id="mode-tab-gis" class="tab-btn active" onclick="switchMode('gis')">🗺️ Карты S1</button>
+            <button id="mode-tab-bench" class="tab-btn" onclick="switchMode('bench')">📚 Эталоны</button>
+            <button id="mode-tab-ablation" class="tab-btn" onclick="switchMode('ablation')">🏆 Абляция (42)</button>
         </div>
 
         <!-- GIS MODE CONTROLS -->
@@ -675,6 +677,48 @@ HTML_TEMPLATE = """<!DOCTYPE html>
                 <div id="bench-paper-desc" class="desc-box" style="font-size: 0.78rem; line-height: 1.45;"></div>
             </div>
         </div>
+
+        <!-- ABLATION MODE CONTROLS -->
+        <div id="ablation-sidebar-content" style="display: none; flex-direction: column; gap: 12px;">
+            <div class="section">
+                <div class="section-title">1. Сводка абляций по всем методам</div>
+                <div id="ablation-summary-stats" class="desc-box" style="font-size: 0.76rem; line-height: 1.4;">
+                    Загрузка результатов абляции...
+                </div>
+            </div>
+            <div class="section">
+                <div class="section-title">2. Фильтр и сортировка</div>
+                <div style="font-size: 0.75rem; color: #9fa8da; margin-bottom: 4px;">Поиск по названию или ID:</div>
+                <input id="ablation-search" type="text" placeholder="например: sdd_ql, merlin, tau_v..." oninput="renderAblationTable()" style="width: 100%; background: #1a1a24; color: #fff; border: 1px solid #3c3c4e; border-radius: 6px; padding: 7px; font-size: 0.80rem; margin-bottom: 8px;" />
+                <div style="font-size: 0.75rem; color: #9fa8da; margin-bottom: 4px;">Категория метода:</div>
+                <select id="ablation-cat-filter" onchange="renderAblationTable()" style="margin-bottom: 8px;">
+                    <option value="all">Все категории</option>
+                    <option value="spatial">spatial (пространственные)</option>
+                    <option value="variational">variational (вариационные / PDE)</option>
+                    <option value="nonlocal">nonlocal (нелокальные / BM3D / WNNM)</option>
+                    <option value="dl">dl (нейросети)</option>
+                    <option value="cascade">cascade (каскады)</option>
+                    <option value="multitemp">multitemp (мультитемпоральные)</option>
+                    <option value="matrix">matrix (RPCA)</option>
+                    <option value="raw">raw (исходные данные)</option>
+                </select>
+                <div style="font-size: 0.75rem; color: #9fa8da; margin-bottom: 4px;">Сортировка таблицы:</div>
+                <select id="ablation-sort" onchange="renderAblationTable()">
+                    <option value="rmse_asc">Лучший RMSE (%) ↑</option>
+                    <option value="pass_desc">PASS из 8 сцен ↓</option>
+                    <option value="delta_rmse_asc">Макс. выигрыш ΔRMSE (%) ↓</option>
+                    <option value="enl_desc">Лучший ENL ↓</option>
+                    <option value="epi_desc">Лучший EPI (границы) ↓</option>
+                    <option value="name_asc">По имени фильтра (A→Я)</option>
+                </select>
+            </div>
+            <div class="section">
+                <div class="section-title">3. Интерактивный запуск</div>
+                <div class="desc-box" style="font-size: 0.74rem; line-height: 1.45;">
+                    Нажмите <b>▶ На карту B</b> в любой строке справа — выбранный фильтр переключится в <b>Конструктор (B)</b> с лучшими <code>kwargs</code> из абляции и сразу запустит расчёт на текущем полигоне через <code>sar_server.py</code>.
+                </div>
+            </div>
+        </div>
     </div>
 
     <!-- MAIN VIEW CONTAINER: GIS MAP -->
@@ -722,10 +766,54 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         </div>
     </div>
 
+    <!-- MAIN VIEW CONTAINER: ABLATION BEST RESULTS ACROSS ALL METHODS -->
+    <div id="ablation-container" style="display: none; flex: 1; height: 100%; position: relative; background: #0c0c12; overflow-y: auto; padding: 20px;">
+        <div style="max-width: 1440px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; width: 100%;">
+            <div style="background: #181822; border-radius: 8px; padding: 18px; border: 1px solid #2f2f3d;">
+                <div style="display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 10px; margin-bottom: 12px;">
+                    <div>
+                        <h2 style="color: #ffffff; font-size: 1.15rem; margin-bottom: 4px;">🏆 Лучшие результаты абляции по всем методам реестра</h2>
+                        <div style="font-size: 0.76rem; color: #80cbc4;">Сравнение базовых параметров (default) и экстремального подбора (kwargs) по 8 весенним сценам Sentinel-1 IW GRD</div>
+                    </div>
+                    <div id="ablation-header-badge" style="font-size: 0.75rem; color: #00e676; font-weight: 700; background: #12241c; border: 1px solid #00e676; padding: 4px 10px; border-radius: 6px;"></div>
+                </div>
+                <div style="overflow-x: auto;">
+                    <table class="metrics-table" id="ablation-all-table" style="font-size: 0.75rem; width: 100%;">
+                        <thead>
+                            <tr>
+                                <th style="text-align: left;">Метод / ID</th>
+                                <th style="text-align: left;">Категория</th>
+                                <th style="text-align: left;">База → Лучшие kwargs</th>
+                                <th style="text-align: center;">Статус (База → Лучш.)</th>
+                                <th style="text-align: right;">RMSE % (База → Лучш.)</th>
+                                <th style="text-align: right;">ΔRMSE %</th>
+                                <th style="text-align: right;">MSE ln</th>
+                                <th style="text-align: right;">ENL (База → Лучш.)</th>
+                                <th style="text-align: right;">EPI</th>
+                                <th style="text-align: right;">Δρ(1)</th>
+                                <th style="text-align: right;">|Bias| дБ</th>
+                                <th style="text-align: left;">Эффект</th>
+                                <th style="text-align: center;">Запуск</th>
+                            </tr>
+                        </thead>
+                        <tbody id="ablation-all-body"></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <script src="data.js"></script>
     <script>
         const DATA = window.DATA || __DATA_JSON__;
-        window.FILTER_METADATA = window.FILTER_METADATA || __FILTER_METADATA_JSON__;
+        const _INLINE_FILTER_META = __FILTER_METADATA_JSON__;
+        window.FILTER_METADATA = (Array.isArray(_INLINE_FILTER_META) && _INLINE_FILTER_META.length > 0)
+            ? _INLINE_FILTER_META
+            : (window.FILTER_METADATA || null);
+        const _INLINE_ABLATION_BEST = __ABLATION_BEST_JSON__;
+        window.ABLATION_BEST = (_INLINE_ABLATION_BEST && Array.isArray(_INLINE_ABLATION_BEST.methods) && _INLINE_ABLATION_BEST.methods.length > 0)
+            ? _INLINE_ABLATION_BEST
+            : (window.ABLATION_BEST || { count: 0, methods: [] });
 
         if (!DATA || Object.keys(DATA).length === 0) {
             document.body.innerHTML = `
@@ -1034,29 +1122,40 @@ HTML_TEMPLATE = """<!DOCTYPE html>
 
         function switchMode(mode) {
             currentMode = mode;
+            const tabGis = document.getElementById('mode-tab-gis');
+            const tabBench = document.getElementById('mode-tab-bench');
+            const tabAbl = document.getElementById('mode-tab-ablation');
+            if (tabGis) tabGis.classList.toggle('active', mode === 'gis');
+            if (tabBench) tabBench.classList.toggle('active', mode === 'bench');
+            if (tabAbl) tabAbl.classList.toggle('active', mode === 'ablation');
+
+            const gisCtrl = document.getElementById('gis-controls');
+            const benchCtrl = document.getElementById('bench-sidebar-content');
+            const ablCtrl = document.getElementById('ablation-sidebar-content');
+            if (gisCtrl) gisCtrl.style.display = mode === 'gis' ? 'flex' : 'none';
+            if (benchCtrl) benchCtrl.style.display = mode === 'bench' ? 'flex' : 'none';
+            if (ablCtrl) ablCtrl.style.display = mode === 'ablation' ? 'flex' : 'none';
+
+            const mapCont = document.getElementById('map-container');
+            const benchCont = document.getElementById('benchmarks-container');
+            const ablCont = document.getElementById('ablation-container');
+            if (mapCont) mapCont.style.display = mode === 'gis' ? 'block' : 'none';
+            if (benchCont) benchCont.style.display = mode === 'bench' ? 'flex' : 'none';
+            if (ablCont) ablCont.style.display = mode === 'ablation' ? 'flex' : 'none';
+
             if (mode === 'gis') {
-                document.getElementById('mode-tab-gis').classList.add('active');
-                document.getElementById('mode-tab-bench').classList.remove('active');
-                document.getElementById('gis-controls').style.display = 'flex';
-                document.getElementById('bench-sidebar-content').style.display = 'none';
-                document.getElementById('map-container').style.display = 'block';
-                document.getElementById('benchmarks-container').style.display = 'none';
                 setTimeout(() => { map.invalidateSize(); applyClip(); }, 50);
-            } else {
-                document.getElementById('mode-tab-bench').classList.add('active');
-                document.getElementById('mode-tab-gis').classList.remove('active');
-                document.getElementById('gis-controls').style.display = 'none';
-                document.getElementById('bench-sidebar-content').style.display = 'flex';
-                document.getElementById('map-container').style.display = 'none';
-                document.getElementById('benchmarks-container').style.display = 'flex';
+            } else if (mode === 'bench') {
                 updateBenchView();
+            } else if (mode === 'ablation') {
+                renderAblationTable();
             }
         }
 
         // =========================================================================
         // PIPELINE BUILDER UI: GIS MODE & BENCHMARK MODE WITH KWARGS
         // =========================================================================
-        function setBMode(mode) {
+        function setBMode(mode, skipRun = false) {
             bMode = mode;
             if (mode === 'preset') {
                 document.getElementById('b-mode-preset-btn').classList.add('active');
@@ -1071,7 +1170,9 @@ HTML_TEMPLATE = """<!DOCTYPE html>
                 document.getElementById('b-preset-wrap').style.display = 'none';
                 document.getElementById('b-custom-wrap').style.display = 'flex';
                 renderCustomStages();
-                runCustomPipeline();
+                if (!skipRun) {
+                    runCustomPipeline();
+                }
             }
         }
 
@@ -1367,6 +1468,34 @@ HTML_TEMPLATE = """<!DOCTYPE html>
             renderBenchCustomStages();
         }
 
+        function getBestAblationRecord(op) {
+            const list = (window.ABLATION_BEST && Array.isArray(window.ABLATION_BEST.methods)) ? window.ABLATION_BEST.methods : [];
+            const fid = canonicalOp(op).toLowerCase();
+            return list.find(m => String(m.filter_id || '').toLowerCase() === fid) || null;
+        }
+
+        function applyBestStageKwargs(idx, mode) {
+            const stages = mode === 'gis' ? customStages : benchCustomStages;
+            const stage = stages[idx];
+            if (!stage) return;
+            const rec = getBestAblationRecord(stage.op);
+            let parsed = null;
+            if (rec && rec.best_kwargs_json) {
+                try {
+                    parsed = JSON.parse(rec.best_kwargs_json);
+                } catch (e) {
+                    parsed = null;
+                }
+            }
+            stage.kwargs = parsed ? { ...parsed } : getDefaultKwargs(stage.op);
+            stage.openSettings = true;
+            if (mode === 'gis') {
+                renderCustomStages();
+            } else {
+                renderBenchCustomStages();
+            }
+        }
+
         function renderCustomStages() {
             const container = document.getElementById('custom-stages-list');
             container.innerHTML = customStages.map((stage, idx) => `
@@ -1376,6 +1505,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
                         <select class="stage-select" onchange="updateCustomStageOp(${idx}, this.value)">
                             ${FILTER_OPTIONS.map(opt => `<option value="${opt.id}" ${opt.id === stage.op ? 'selected' : ''}>${opt.name}</option>`).join('')}
                         </select>
+                        <button class="stage-settings-btn" title="Подставить лучшие kwargs из абляции" onclick="applyBestStageKwargs(${idx}, 'gis')">🏆</button>
                         <button class="stage-settings-btn ${stage.openSettings ? 'active' : ''}" title="Настройки kwargs" onclick="toggleCustomStageSettings(${idx})">⚙️</button>
                         <button class="stage-del-btn" onclick="removeCustomStage(${idx})">✕</button>
                     </div>
@@ -1434,6 +1564,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
                         <select class="stage-select" onchange="updateBenchCustomStageOp(${idx}, this.value)">
                             ${FILTER_OPTIONS.map(opt => `<option value="${opt.id}" ${opt.id === stage.op ? 'selected' : ''}>${opt.name}</option>`).join('')}
                         </select>
+                        <button class="stage-settings-btn" title="Подставить лучшие kwargs из абляции" onclick="applyBestStageKwargs(${idx}, 'bench')">🏆</button>
                         <button class="stage-settings-btn ${stage.openSettings ? 'active' : ''}" title="Настройки kwargs" onclick="toggleBenchCustomStageSettings(${idx})">⚙️</button>
                         <button class="stage-del-btn" onclick="removeBenchCustomStage(${idx})">✕</button>
                     </div>
@@ -2585,6 +2716,135 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         onQuadChange();
         renderCustomStages();
         renderBenchCustomStages();
+
+        function escapeHtml(s) {
+            return String(s == null ? '' : s)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;');
+        }
+
+        function fmtNum(v, digits = 2, suffix = '') {
+            return (typeof v === 'number' && Number.isFinite(v)) ? (v.toFixed(digits) + suffix) : '—';
+        }
+
+        function statusBadgeHtml(st) {
+            const s = String(st || '—');
+            const bg = s === 'PASS' ? '#00e676' : (s === 'IDENTITY_DEGEN' ? '#ffa726' : (s === 'BIAS_FAIL' ? '#ef5350' : '#455a64'));
+            const fg = (s === 'PASS' || s === 'IDENTITY_DEGEN') ? '#000' : '#fff';
+            return `<span style="display:inline-block; padding:1px 5px; border-radius:3px; font-weight:700; font-size:0.68rem; background:${bg}; color:${fg};">${escapeHtml(s)}</span>`;
+        }
+
+        function renderAblationTable() {
+            const tbody = document.getElementById('ablation-all-body');
+            const statsEl = document.getElementById('ablation-summary-stats');
+            const badgeEl = document.getElementById('ablation-header-badge');
+            if (!tbody) return;
+
+            const payload = window.ABLATION_BEST || {};
+            const allRows = Array.isArray(payload.methods) ? payload.methods.slice() : [];
+            const passCountTotal = allRows.filter(r => r.best_status === 'PASS').length;
+            const improvedCount = allRows.filter(r => typeof r.delta_rmse_pct === 'number' && r.delta_rmse_pct < -0.05).length;
+
+            if (statsEl) {
+                statsEl.innerHTML = allRows.length > 0
+                    ? `Всего методов в сводке: <b>${allRows.length}</b><br>`
+                      + `С итоговым статусом <b>PASS</b> (по средним метрикам): <b>${passCountTotal}</b><br>`
+                      + `Улучшили RMSE относительно default: <b>${improvedCount}</b>`
+                    : `Данные <code>all_42_methods_best.json</code> ещё не загружены в HTML.`;
+            }
+            if (badgeEl) {
+                badgeEl.innerText = allRows.length > 0 ? `Методов: ${allRows.length} | PASS: ${passCountTotal}` : 'Нет данных абляции';
+            }
+
+            if (allRows.length === 0) {
+                tbody.innerHTML = `<tr><td colspan="13" style="text-align:center; padding:18px; color:#9fa8da;">Нет данных абляции. Запустите консолидацию и пересоберите HTML.</td></tr>`;
+                return;
+            }
+
+            const search = (document.getElementById('ablation-search')?.value || '').trim().toLowerCase();
+            const catFilter = document.getElementById('ablation-cat-filter')?.value || 'all';
+            const sortBy = document.getElementById('ablation-sort')?.value || 'rmse_asc';
+
+            let rows = allRows.filter(r => {
+                if (catFilter !== 'all' && r.category !== catFilter) return false;
+                if (search) {
+                    const hay = `${r.filter_id || ''} ${r.filter_name || ''} ${r.best_kwargs_json || ''} ${r.improvement_note || ''}`.toLowerCase();
+                    if (!hay.includes(search)) return false;
+                }
+                return true;
+            });
+
+            rows.sort((a, b) => {
+                const n = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+                if (sortBy === 'rmse_asc') return n(a.best_rmse_pct, 1e9) - n(b.best_rmse_pct, 1e9);
+                if (sortBy === 'pass_desc') return (b.best_pass_count || 0) - (a.best_pass_count || 0) || (n(a.best_rmse_pct, 1e9) - n(b.best_rmse_pct, 1e9));
+                if (sortBy === 'delta_rmse_asc') return n(a.delta_rmse_pct, 1e9) - n(b.delta_rmse_pct, 1e9);
+                if (sortBy === 'enl_desc') return n(b.best_enl, -1) - n(a.best_enl, -1);
+                if (sortBy === 'epi_desc') return n(b.best_epi, -1) - n(a.best_epi, -1);
+                return String(a.filter_name || a.filter_id).localeCompare(String(b.filter_name || b.filter_id));
+            });
+
+            tbody.innerHTML = rows.map(r => {
+                const dRmse = (typeof r.delta_rmse_pct === 'number' && Number.isFinite(r.delta_rmse_pct))
+                    ? `<span style="color:${r.delta_rmse_pct < -0.05 ? '#69f0ae' : (r.delta_rmse_pct > 0.05 ? '#ff8a80' : '#b0bec5')}; font-weight:700;">${r.delta_rmse_pct > 0 ? '+' : ''}${r.delta_rmse_pct.toFixed(2)}%</span>`
+                    : '—';
+                const canRun = r.filter_id !== 'raw';
+                const btnHtml = canRun
+                    ? `<button class="preset-pill" style="background:#00e676; color:#000; font-weight:700; border-color:#00c853;" onclick="applyAblationBestToMap('${escapeHtml(r.filter_id)}')">▶ На карту B</button>`
+                    : `<span style="color:#78909c; font-size:0.70rem;">эталон A</span>`;
+                return `
+                    <tr>
+                        <td style="text-align:left;">
+                            <div style="font-weight:700; color:#fff;">${escapeHtml(r.filter_name || r.filter_id)}</div>
+                            <div style="font-size:0.68rem; color:#8c9eff; font-family:monospace;">${escapeHtml(r.filter_id)} · ${escapeHtml(r.source_ablation || '')}</div>
+                        </td>
+                        <td style="text-align:left; color:#b0bec5;">${escapeHtml(r.category || '')}</td>
+                        <td style="text-align:left; font-family:monospace; font-size:0.68rem; max-width:260px; white-space:normal; word-break:break-word;">
+                            <div style="color:#78909c;">база: ${escapeHtml(r.default_kwargs_json || '{}')}</div>
+                            <div style="color:#69f0ae; font-weight:700;">лучш: ${escapeHtml(r.best_kwargs_json || '{}')}</div>
+                        </td>
+                        <td style="text-align:center; white-space:nowrap;">
+                            ${statusBadgeHtml(r.default_status)} → ${statusBadgeHtml(r.best_status)}
+                            <div style="font-size:0.67rem; color:#9fa8da; margin-top:2px;">PASS: ${r.best_pass_count || 0}/8</div>
+                        </td>
+                        <td style="text-align:right; font-family:monospace; white-space:nowrap;">
+                            <span style="color:#90a4ae;">${fmtNum(r.default_rmse_pct, 2, '%')}</span> → <b style="color:#fff;">${fmtNum(r.best_rmse_pct, 2, '%')}</b>
+                        </td>
+                        <td style="text-align:right; font-family:monospace;">${dRmse}</td>
+                        <td style="text-align:right; font-family:monospace;">${fmtNum(r.best_mse_ln, 4)}</td>
+                        <td style="text-align:right; font-family:monospace; white-space:nowrap;">
+                            <span style="color:#90a4ae;">${fmtNum(r.default_enl, 2)}</span> → <b style="color:#80cbc4;">${fmtNum(r.best_enl, 2)}</b>
+                        </td>
+                        <td style="text-align:right; font-family:monospace;">${fmtNum(r.best_epi, 3)}</td>
+                        <td style="text-align:right; font-family:monospace;">${fmtNum(r.best_d_rho, 4)}</td>
+                        <td style="text-align:right; font-family:monospace;">${fmtNum(r.best_bias_db, 3)}</td>
+                        <td style="text-align:left; font-size:0.70rem; color:#cfd8dc; max-width:170px; white-space:normal;">${escapeHtml(r.improvement_note || '')}</td>
+                        <td style="text-align:center;">${btnHtml}</td>
+                    </tr>
+                `;
+            }).join('');
+        }
+
+        function applyAblationBestToMap(filterId) {
+            const rec = getBestAblationRecord(filterId);
+            const op = canonicalOp(filterId);
+            let kw = getDefaultKwargs(op);
+            if (rec && rec.best_kwargs_json) {
+                try {
+                    kw = JSON.parse(rec.best_kwargs_json);
+                } catch (e) {
+                    kw = getDefaultKwargs(op);
+                }
+            }
+            customStages = [{ op, kwargs: { ...kw }, openSettings: true }];
+            switchMode('gis');
+            setBMode('custom', true);
+            runCustomPipeline();
+        }
+
+        renderAblationTable();
 
         function triggerMathRender() {
             if (typeof renderMathInElement === 'function') {

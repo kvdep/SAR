@@ -252,16 +252,53 @@ def _atomic_write_text(path: str, content: str) -> None:
             os.remove(temporary_path)
 
 
+def load_ablation_best_payload() -> Dict[str, Any]:
+    """Загружает сводку лучших результатов абляции по всем 42 методам, если она собрана."""
+    best_path = os.path.join(ROOT_DIR, "HTML Визуализация", "результаты_фильтрации", "ablation", "all_42_methods_best.json")
+    if os.path.isfile(best_path):
+        try:
+            with open(best_path, encoding="utf-8") as handle:
+                payload = json.load(handle)
+            if isinstance(payload, dict) and isinstance(payload.get("methods"), list):
+                return payload
+        except Exception as exc:
+            print(f"[ПРЕДУПРЕЖДЕНИЕ] Не удалось прочитать {best_path}: {exc}")
+    return {"count": 0, "methods": []}
+
+
+def render_html_from_template() -> str:
+    """Собирает HTML из HTML_TEMPLATE с актуальными метаданными фильтров и сводкой абляции."""
+    filter_meta_json = json.dumps(FilterRegistry.get_metadata(), ensure_ascii=False)
+    ablation_json = json.dumps(load_ablation_best_payload(), ensure_ascii=False)
+    html_content = HTML_TEMPLATE.replace("__DATA_JSON__", "null")
+    html_content = html_content.replace("__FILTER_METADATA_JSON__", filter_meta_json)
+    html_content = html_content.replace("__ABLATION_BEST_JSON__", ablation_json)
+    return html_content
+
+
+def rebuild_html_only(canonical_output: str = None) -> str:
+    """Пересобирает только index.html с актуальной сводкой абляции без перезаписи data.js."""
+    if canonical_output is None:
+        canonical_output = os.path.join(HTML_DIR, "index.html")
+    html_content = render_html_from_template()
+    _atomic_write_text(canonical_output, html_content)
+    return canonical_output
+
+
 def _save_bundle(app_data: Dict[str, Any], canonical_output: str, data_js_path: str) -> None:
     """Атомарно сохраняет bundle data.js и index.html на диск."""
     os.makedirs(os.path.dirname(data_js_path), exist_ok=True)
     data_json = json.dumps(app_data)
     filter_meta = FilterRegistry.get_metadata()
     filter_meta_json = json.dumps(filter_meta, ensure_ascii=False)
-    _atomic_write_text(data_js_path, "window.DATA = " + data_json + ";\n" + "window.FILTER_METADATA = " + filter_meta_json + ";\n")
-    html_content = HTML_TEMPLATE.replace("__DATA_JSON__", "null")
-    html_content = html_content.replace("__FILTER_METADATA_JSON__", "null")
-    _atomic_write_text(canonical_output, html_content)
+    ablation_json = json.dumps(load_ablation_best_payload(), ensure_ascii=False)
+    _atomic_write_text(
+        data_js_path,
+        "window.DATA = " + data_json + ";\n"
+        + "window.FILTER_METADATA = " + filter_meta_json + ";\n"
+        + "window.ABLATION_BEST = " + ablation_json + ";\n",
+    )
+    _atomic_write_text(canonical_output, render_html_from_template())
 
 
 # -----------------------------------------------------------------------------
