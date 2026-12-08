@@ -38,14 +38,27 @@ TARGET_IDS = (
 
 
 def parse_data_js(data_js_path: str) -> Dict[str, Any]:
-    with open(data_js_path, "r", encoding="utf-8") as handle:
-        raw = handle.read()
-    prefix = "window.DATA = "
-    start = raw.find(prefix)
-    if start == -1:
-        raise RuntimeError(f"Не найден '{prefix}' в {data_js_path}")
     dec = json.JSONDecoder()
-    app_data, _ = dec.raw_decode(raw, start + len(prefix))
+    app_data: Dict[str, Any] = {}
+    out_dir = os.path.dirname(data_js_path)
+    for fname, marker in (
+        (os.path.basename(data_js_path), "window.DATA = "),
+        ("data_part2.js", "Object.assign(window.DATA, "),
+        ("data_part3.js", "Object.assign(window.DATA, "),
+    ):
+        fpath = os.path.join(out_dir, fname)
+        if not os.path.isfile(fpath):
+            continue
+        with open(fpath, "r", encoding="utf-8") as handle:
+            raw = handle.read()
+        start = raw.find(marker)
+        if start == -1:
+            continue
+        chunk, _ = dec.raw_decode(raw, start + len(marker))
+        if isinstance(chunk, dict):
+            app_data.update(chunk)
+    if not app_data:
+        raise RuntimeError(f"Не найдены данные DATA в {data_js_path}")
     return app_data
 
 

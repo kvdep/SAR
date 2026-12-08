@@ -286,17 +286,39 @@ def rebuild_html_only(canonical_output: str = None) -> str:
 
 
 def _save_bundle(app_data: Dict[str, Any], canonical_output: str, data_js_path: str) -> None:
-    """Атомарно сохраняет bundle data.js и index.html на диск."""
-    os.makedirs(os.path.dirname(data_js_path), exist_ok=True)
-    data_json = json.dumps(app_data)
-    filter_meta = FilterRegistry.get_metadata()
-    filter_meta_json = json.dumps(filter_meta, ensure_ascii=False)
+    """Атомарно сохраняет bundle data.js (+ data_part2.js, data_part3.js при большом объеме <240 МБ/файл) и index.html."""
+    out_dir = os.path.dirname(data_js_path)
+    os.makedirs(out_dir, exist_ok=True)
+    filter_meta_json = json.dumps(FilterRegistry.get_metadata(), ensure_ascii=False)
     ablation_json = json.dumps(load_ablation_best_payload(), ensure_ascii=False)
+
+    scene_keys = [k for k in app_data.keys() if not str(k).startswith("_")]
+    # Разбиваем на 3 части (< ~220 МБ каждая), чтобы обойти лимит V8 512 МБ на один <script>-литерал
+    part1: Dict[str, Any] = {k: v for k, v in app_data.items() if str(k).startswith("_")}
+    part2: Dict[str, Any] = {}
+    part3: Dict[str, Any] = {}
+    n1 = max(1, len(scene_keys) // 3)
+    n2 = max(n1 + 1, (2 * len(scene_keys)) // 3)
+    for k in scene_keys[:n1]:
+        part1[k] = app_data[k]
+    for k in scene_keys[n1:n2]:
+        part2[k] = app_data[k]
+    for k in scene_keys[n2:]:
+        part3[k] = app_data[k]
+
     _atomic_write_text(
         data_js_path,
-        "window.DATA = " + data_json + ";\n"
+        "window.DATA = " + json.dumps(part1) + ";\n"
         + "window.FILTER_METADATA = " + filter_meta_json + ";\n"
         + "window.ABLATION_BEST = " + ablation_json + ";\n",
+    )
+    _atomic_write_text(
+        os.path.join(out_dir, "data_part2.js"),
+        "Object.assign(window.DATA, " + json.dumps(part2) + ");\n",
+    )
+    _atomic_write_text(
+        os.path.join(out_dir, "data_part3.js"),
+        "Object.assign(window.DATA, " + json.dumps(part3) + ");\n",
     )
     _atomic_write_text(canonical_output, render_html_from_template())
 

@@ -1,0 +1,28 @@
+{
+  "run_id": "20261209_010133",
+  "status": "complete",
+  "git_commit": "98b0482",
+  "device": "cuda (NVIDIA GeForce RTX 4070 Laptop GPU)",
+  "output_dir": "HTML Визуализация\\результаты_фильтрации\\ablation\\lit315_run_20261209_010133",
+  "methods": [
+    "sd_nagao",
+    "gli_rtde",
+    "aitv_sar",
+    "cf_nls_yj",
+    "gr2r_gamma",
+    "rpn_trigamma",
+    "rabasar_dl"
+  ],
+  "configs_per_scene": 78,
+  "scene_ids": [
+    "benevento",
+    "rome",
+    "serre_poncon",
+    "forest",
+    "city",
+    "water",
+    "desert",
+    "mountain"
+  ],
+  "total_rows": 624
+}

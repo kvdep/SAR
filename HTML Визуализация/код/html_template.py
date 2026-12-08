@@ -805,6 +805,8 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     </div>
 
     <script src="data.js"></script>
+    <script src="data_part2.js"></script>
+    <script src="data_part3.js"></script>
     <script>
         const DATA = window.DATA || __DATA_JSON__;
         const _INLINE_FILTER_META = __FILTER_METADATA_JSON__;
