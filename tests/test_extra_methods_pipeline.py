@@ -15,6 +15,7 @@ import filters_suite
 from filter_registry import FilterRegistry
 from html_template import HTML_TEMPLATE
 import run_extra_methods_ablation
+import run_remaining_methods_ablation
 import sar_server
 
 
@@ -29,6 +30,17 @@ class ExtraMethodsPipelineTests(unittest.TestCase):
             self.assertIn(fid, registry)
             for key in registry[fid].default_kwargs:
                 self.assertIn(f"'{key}' in kw", HTML_TEMPLATE, f"Нет UI-контрола для '{key}' ({fid})")
+
+    def test_remaining_29_methods_cover_all_42_filters_with_extra_and_core(self):
+        extra = {c[0] for c in run_extra_methods_ablation.build_extra_method_configs()}
+        rem_configs = run_remaining_methods_ablation.build_remaining_method_configs()
+        rem = {c[0] for c in rem_configs}
+        self.assertEqual(len(rem), 29)
+        self.assertTrue(extra.isdisjoint(rem))
+        covered = extra | rem | {"raw", "quegan_yu", "mer_extremedeep"}
+        self.assertEqual(covered, set(FilterRegistry.list_all().keys()))
+        keys = [(fid, crop, tuple(sorted(kw.items()))) for fid, _, crop, kw in rem_configs]
+        self.assertEqual(len(keys), len(set(keys)))
 
     def test_extra_methods_execute_in_pipeline_with_float_and_extreme_kwargs(self):
         rng = np.random.default_rng(7)

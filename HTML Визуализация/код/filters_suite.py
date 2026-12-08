@@ -720,6 +720,8 @@ def run_rpca_ialm(D: np.ndarray, max_iter: int = 12, tol: float = 1e-5) -> Tuple
     """Разложение матрицы радиолокационного изображения на низкоранговую и разреженную составляющие:
     D = L (низкоранговый стационарный сигнал) + S (разреженная нестационарная компонента).
     """
+    max_iter = max(1, int(max_iter))
+    tol = float(tol)
     m, n = D.shape
     lam = 1.0 / math.sqrt(max(m, n))
 
@@ -758,12 +760,12 @@ def run_rpca_ialm(D: np.ndarray, max_iter: int = 12, tol: float = 1e-5) -> Tuple
     filter_id="rpca_ialm",
     name="23. Robust PCA IALM (Low-Rank L)",
     category="matrix",
-    default_kwargs={"max_iter": 12},
+    default_kwargs={"max_iter": 12, "tol": 1e-5},
     description="Низкоранговая стационарная матричная компонента L алгоритма IALM."
 )
-def filter_rpca_lowrank(vv: np.ndarray, vh: np.ndarray, max_iter: int = 12, **kwargs) -> Tuple[np.ndarray, np.ndarray]:
-    l_vv, _ = run_rpca_ialm(vv, max_iter=max_iter)
-    l_vh, _ = run_rpca_ialm(vh, max_iter=max_iter)
+def filter_rpca_lowrank(vv: np.ndarray, vh: np.ndarray, max_iter: int = 12, tol: float = 1e-5, **kwargs) -> Tuple[np.ndarray, np.ndarray]:
+    l_vv, _ = run_rpca_ialm(vv, max_iter=max_iter, tol=tol)
+    l_vh, _ = run_rpca_ialm(vh, max_iter=max_iter, tol=tol)
     return np.maximum(np.abs(l_vv), 1e-8), np.maximum(np.abs(l_vh), 1e-8)
 
 
@@ -771,12 +773,12 @@ def filter_rpca_lowrank(vv: np.ndarray, vh: np.ndarray, max_iter: int = 12, **kw
     filter_id="rpca_sparse",
     name="24. Robust PCA IALM (Sparse S)",
     category="matrix",
-    default_kwargs={"max_iter": 12},
+    default_kwargs={"max_iter": 12, "tol": 1e-5},
     description="Разреженная точечная матричная компонента S алгоритма IALM."
 )
-def filter_rpca_sparse(vv: np.ndarray, vh: np.ndarray, max_iter: int = 12, **kwargs) -> Tuple[np.ndarray, np.ndarray]:
-    _, s_vv = run_rpca_ialm(vv, max_iter=max_iter)
-    _, s_vh = run_rpca_ialm(vh, max_iter=max_iter)
+def filter_rpca_sparse(vv: np.ndarray, vh: np.ndarray, max_iter: int = 12, tol: float = 1e-5, **kwargs) -> Tuple[np.ndarray, np.ndarray]:
+    _, s_vv = run_rpca_ialm(vv, max_iter=max_iter, tol=tol)
+    _, s_vh = run_rpca_ialm(vh, max_iter=max_iter, tol=tol)
     return np.maximum(np.abs(s_vv), 1e-8), np.maximum(np.abs(s_vh), 1e-8)
 
 
@@ -788,41 +790,42 @@ def filter_rpca_sparse(vv: np.ndarray, vh: np.ndarray, max_iter: int = 12, **kwa
     filter_id="cascade_ftv_resnet",
     name="25. Каскад: FTV + SAR-ResNet",
     category="cascade",
-    default_kwargs={},
+    default_kwargs={"alpha": 1.25, "K": 25, "patch_size": 256, "overlap": 32},
     is_gpu=True,
     description="Двухстадийная обработка: предварительная вариация FTV с последующим уточнением нейросетью ResNet."
 )
-def filter_cascade_ftv_resnet(vv: np.ndarray, vh: np.ndarray, **kwargs) -> Tuple[np.ndarray, np.ndarray]:
-    ftv_vv, ftv_vh = filter_joint_ftv(vv, vh)
+def filter_cascade_ftv_resnet(vv: np.ndarray, vh: np.ndarray, alpha: float = 1.25, K: int = 25, **kwargs) -> Tuple[np.ndarray, np.ndarray]:
+    ftv_vv, ftv_vh = filter_joint_ftv(vv, vh, alpha=alpha, K=K)
     m = get_model("resnet")
-    return _run_dl_tiled(m, ftv_vv), _run_dl_tiled(m, ftv_vh)
+    return _execute_dl_filter(m, ftv_vv, ftv_vh, **kwargs)
 
 
 @register_filter(
     filter_id="cascade_ftv_bilateral",
     name="26. Каскад: FTV + Bilateral",
     category="cascade",
-    default_kwargs={},
+    default_kwargs={"alpha": 1.25, "K": 25, "d": 5, "sigma_color": 0.15, "sigma_space": 2.5},
     is_gpu=True,
     description="Двухстадийная обработка: вариационный FTV-фильтр с финишным двусторонним сглаживанием."
 )
-def filter_cascade_ftv_bilateral(vv: np.ndarray, vh: np.ndarray, **kwargs) -> Tuple[np.ndarray, np.ndarray]:
-    ftv_vv, ftv_vh = filter_joint_ftv(vv, vh)
-    return _bilateral_1ch(ftv_vv), _bilateral_1ch(ftv_vh)
+def filter_cascade_ftv_bilateral(vv: np.ndarray, vh: np.ndarray, alpha: float = 1.25, K: int = 25, d: int = 5, sigma_color: float = 0.15, sigma_space: float = 2.5, **kwargs) -> Tuple[np.ndarray, np.ndarray]:
+    ftv_vv, ftv_vh = filter_joint_ftv(vv, vh, alpha=alpha, K=K)
+    return _bilateral_1ch(ftv_vv, d=d, sigma_color=sigma_color, sigma_space=sigma_space), _bilateral_1ch(ftv_vh, d=d, sigma_color=sigma_color, sigma_space=sigma_space)
 
 
 @register_filter(
     filter_id="cascade_bilateral_ftv_bilateral",
     name="27. Каскад: Bilateral + FTV + Bilateral",
     category="cascade",
-    default_kwargs={},
+    default_kwargs={"alpha": 1.25, "K": 25, "d": 5, "sigma_color": 0.15, "sigma_space": 2.5},
     is_gpu=True,
     description="Трехстадийный гибридный каскад: Bilateral -> FTV -> Bilateral."
 )
-def filter_cascade_triplet(vv: np.ndarray, vh: np.ndarray, **kwargs) -> Tuple[np.ndarray, np.ndarray]:
-    b1_vv, b1_vh = _bilateral_1ch(vv), _bilateral_1ch(vh)
-    ftv_vv, ftv_vh = filter_joint_ftv(b1_vv, b1_vh)
-    return _bilateral_1ch(ftv_vv), _bilateral_1ch(ftv_vh)
+def filter_cascade_triplet(vv: np.ndarray, vh: np.ndarray, alpha: float = 1.25, K: int = 25, d: int = 5, sigma_color: float = 0.15, sigma_space: float = 2.5, **kwargs) -> Tuple[np.ndarray, np.ndarray]:
+    b1_vv = _bilateral_1ch(vv, d=d, sigma_color=sigma_color, sigma_space=sigma_space)
+    b1_vh = _bilateral_1ch(vh, d=d, sigma_color=sigma_color, sigma_space=sigma_space)
+    ftv_vv, ftv_vh = filter_joint_ftv(b1_vv, b1_vh, alpha=alpha, K=K)
+    return _bilateral_1ch(ftv_vv, d=d, sigma_color=sigma_color, sigma_space=sigma_space), _bilateral_1ch(ftv_vh, d=d, sigma_color=sigma_color, sigma_space=sigma_space)
 
 
 # -----------------------------------------------------------------------------

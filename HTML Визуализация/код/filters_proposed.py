@@ -155,6 +155,8 @@ def _apply_tau_v_1ch(
        R_m = <I_k> / <I_m>. Если |10*log10(R_m)| <= delta_thresh_db, вес w_m = 1, иначе w_m = 0.
     3. Итоговая оценка: I_hat_k = <I_k> * [sum w_m * Z_m] / [sum w_m].
     """
+    win = _validate_quegan_window(int(win))
+    delta_thresh_db = float(delta_thresh_db)
     img_c = np.maximum(img_current.astype(np.float64), 1e-8)
     mean_k = _spatial_boxcar(img_c, win=win)
 
@@ -298,6 +300,8 @@ def _apply_j_inv_lee_1ch(img: np.ndarray, win: int = 5, looks: float = 4.4) -> n
     строго независимой от текущей реализации спекла в пикселе (J-invariance).
     """
     img_c = np.maximum(img.astype(np.float64), 1e-8)
+    win = _validate_quegan_window(int(win))
+    looks = max(0.5, float(looks))
     N = win * win - 1
 
     # Ядро без центрального элемента
@@ -748,6 +752,8 @@ def _apply_directional_kuan_1ch(img: np.ndarray, looks: float = 4.4, win: int = 
     """Адаптивный направленный фильтр Куана: оценивает 8 ориентированных секторов окрестности
     и выбирает направление с минимальной дисперсией для сохранения контуров."""
     I = np.maximum(img.astype(np.float64), 1e-8)
+    looks = max(0.5, float(looks))
+    win = _validate_quegan_window(int(win))
     H, W = I.shape
     r = win // 2
     cu_sq = 1.0 / looks
