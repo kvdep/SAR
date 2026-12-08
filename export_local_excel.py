@@ -209,6 +209,27 @@ def main():
                     ws_ab = wb.create_sheet(title[:31])
                     populate_sheet(ws_ab, load_csv_rows(csv_p))
 
+    rem_manifest_path = os.path.join(ablation_root, "latest_remaining_run.json")
+    if os.path.isfile(rem_manifest_path):
+        with open(rem_manifest_path, "r", encoding="utf-8") as mf:
+            rem_manifest = json.load(mf)
+        if rem_manifest.get("status") == "complete":
+            rem_dir = os.path.join(base_dir, rem_manifest["output_dir"])
+            for title, fname in (
+                ("Абляция 29 методов — лучшие", "remaining_methods_best.csv"),
+                ("Абляция 29 методов — сводка", "remaining_methods_summary.csv"),
+                ("Абляция 29 методов — детали", "remaining_methods_detail.csv"),
+            ):
+                csv_p = os.path.join(rem_dir, fname)
+                if os.path.isfile(csv_p):
+                    ws_ab = wb.create_sheet(title[:31])
+                    populate_sheet(ws_ab, load_csv_rows(csv_p))
+
+    all_best_csv = os.path.join(ablation_root, "all_42_methods_best.csv")
+    if os.path.isfile(all_best_csv):
+        ws_best = wb.create_sheet("Лучшие по всем 42 методам"[:31])
+        populate_sheet(ws_best, load_csv_rows(all_best_csv))
+
     out_path = os.path.join(base_dir, "Таблица_оценки_методов_SAR.xlsx")
     wb.save(out_path)
     print(f"Локальная таблица сохранена: {out_path}")

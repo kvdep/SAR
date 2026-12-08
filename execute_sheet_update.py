@@ -93,6 +93,28 @@ def main() -> None:
                     tables[title] = load_csv_rows(csv_path)
                     print(f"CSV доп. абляции прочитан: {csv_path}")
 
+    rem_manifest_path = os.path.join(ablation_root, "latest_remaining_run.json")
+    rem_specs = (
+        ("Абляция 29 методов — лучшие", "remaining_methods_best.csv"),
+        ("Абляция 29 методов — сводка", "remaining_methods_summary.csv"),
+        ("Абляция 29 методов — детали", "remaining_methods_detail.csv"),
+    )
+    if os.path.isfile(rem_manifest_path):
+        with open(rem_manifest_path, "r", encoding="utf-8") as handle:
+            rem_manifest = json.load(handle)
+        if rem_manifest.get("status") == "complete":
+            rem_dir = os.path.join(base_dir, rem_manifest["output_dir"])
+            for title, filename in rem_specs:
+                csv_path = os.path.join(rem_dir, filename)
+                if os.path.isfile(csv_path):
+                    tables[title] = load_csv_rows(csv_path)
+                    print(f"CSV прочих абляций прочитан: {csv_path}")
+
+    all_best_csv = os.path.join(ablation_root, "all_42_methods_best.csv")
+    if os.path.isfile(all_best_csv):
+        tables["Лучшие по всем 42 методам"] = load_csv_rows(all_best_csv)
+        print(f"Сводный CSV 42 лучших прочитан: {all_best_csv}")
+
     verified = sync_google_sheets(tables)
     print(f"Готово: Google Sheets подтвердили чтением {len(verified)} листов.")
 
