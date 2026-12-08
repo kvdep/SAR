@@ -168,7 +168,7 @@ def filter_raw(vv: np.ndarray, vh: np.ndarray, **kwargs) -> Tuple[np.ndarray, np
 # -----------------------------------------------------------------------------
 
 def _boxcar_1ch(img: np.ndarray, window_size: int = 5) -> np.ndarray:
-    return ndimage.uniform_filter(img.astype(np.float32), size=window_size)
+    return ndimage.uniform_filter(img.astype(np.float32), size=max(1, int(window_size)))
 
 @register_filter(
     filter_id="boxcar",
@@ -182,7 +182,7 @@ def filter_boxcar(vv: np.ndarray, vh: np.ndarray, window_size: int = 5, **kwargs
 
 
 def _median_1ch(img: np.ndarray, window_size: int = 5) -> np.ndarray:
-    return ndimage.median_filter(img.astype(np.float32), size=window_size)
+    return ndimage.median_filter(img.astype(np.float32), size=max(1, int(window_size)))
 
 @register_filter(
     filter_id="median",
@@ -266,6 +266,7 @@ def filter_kuan(vv: np.ndarray, vh: np.ndarray, window_size: int = 5, looks: flo
 
 def _frost_1ch(img: np.ndarray, window_size: int = 5, damping: float = 2.0) -> np.ndarray:
     img = img.astype(np.float32)
+    window_size = max(1, int(window_size))
     rad = window_size // 2
     mean = ndimage.uniform_filter(img, size=window_size)
     mean_sq = ndimage.uniform_filter(img * img, size=window_size)
@@ -298,6 +299,7 @@ def filter_frost(vv: np.ndarray, vh: np.ndarray, window_size: int = 5, damping: 
 
 def _enhanced_frost_1ch(img: np.ndarray, window_size: int = 5, damping: float = 2.0, looks: float = 4.4) -> np.ndarray:
     img = img.astype(np.float32)
+    window_size = max(1, int(window_size))
     cu = 1.0 / math.sqrt(max(looks, 1e-4))
     cmax = math.sqrt(1.0 + 2.0 / max(looks, 1e-4))
     mean = ndimage.uniform_filter(img, size=window_size)
@@ -339,7 +341,7 @@ def _bilateral_1ch(img: np.ndarray, d: int = 5, sigma_color: float = 0.15, sigma
     import cv2
     v_min, v_max = float(np.min(img)), float(np.percentile(img, 99.5))
     norm = np.clip((img - v_min) / max(v_max - v_min, 1e-6), 0.0, 1.0)
-    filtered = cv2.bilateralFilter(norm.astype(np.float32), d, sigma_color, sigma_space)
+    filtered = cv2.bilateralFilter(norm.astype(np.float32), max(1, int(d)), float(sigma_color), float(sigma_space))
     return filtered * (v_max - v_min) + v_min
 
 @register_filter(
@@ -389,8 +391,8 @@ def filter_gamma_map(vv: np.ndarray, vh: np.ndarray, window_size: int = 5, looks
 
 class JointFTVSARP:
     def __init__(self, alpha: float = 1.25, K: int = 25, device=device):
-        self.alpha = alpha
-        self.K = K
+        self.alpha = float(alpha)
+        self.K = max(1, int(K))
         self.device = device
 
     def solve(self, u_obs: torch.Tensor, v_obs: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:

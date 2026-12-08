@@ -244,7 +244,7 @@ def _format_requests(sheet_id: int, title: str, rows: Sequence[Sequence[Any]]) -
                 add_gradient(column_index, min_good, at_zero, at_one)
     else:
         for column_index, header in enumerate(headers):
-            if str(header).lower() != "judge1_status":
+            if str(header).lower() not in ("judge1_status", "default_status", "best_status"):
                 continue
             verdict_range = {"sheetId": sheet_id, "startRowIndex": 1, "endRowIndex": row_count,
                              "startColumnIndex": column_index, "endColumnIndex": column_index + 1}

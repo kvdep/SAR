@@ -76,6 +76,23 @@ def main() -> None:
         else:
             print(f"Абляция имеет статус {manifest.get('status')}; её CSV не отправляются в Sheets.")
 
+    extra_manifest_path = os.path.join(ablation_root, "latest_extra_run.json")
+    extra_specs = (
+        ("Абляция 10 методов — лучшие", "extra_methods_best.csv"),
+        ("Абляция 10 методов — сводка", "extra_methods_summary.csv"),
+        ("Абляция 10 методов — детали", "extra_methods_detail.csv"),
+    )
+    if os.path.isfile(extra_manifest_path):
+        with open(extra_manifest_path, "r", encoding="utf-8") as handle:
+            extra_manifest = json.load(handle)
+        if extra_manifest.get("status") == "complete":
+            extra_dir = os.path.join(base_dir, extra_manifest["output_dir"])
+            for title, filename in extra_specs:
+                csv_path = os.path.join(extra_dir, filename)
+                if os.path.isfile(csv_path):
+                    tables[title] = load_csv_rows(csv_path)
+                    print(f"CSV доп. абляции прочитан: {csv_path}")
+
     verified = sync_google_sheets(tables)
     print(f"Готово: Google Sheets подтвердили чтением {len(verified)} листов.")
 

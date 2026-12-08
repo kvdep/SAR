@@ -1097,8 +1097,16 @@ HTML_TEMPLATE = """<!DOCTYPE html>
                     <div class="kwarg-row">
                         <span class="kwarg-label">Размер окна w:</span>
                         <select class="kwarg-input" onchange="updateStageKwarg(${idx}, 'w', parseInt(this.value), '${mode}')">
-                            ${[3, 5, 7, 9, 11].map(sz => `<option value="${sz}" ${kw.w === sz ? 'selected' : ''}>${sz}x${sz}</option>`).join('')}
+                            ${[3, 5, 7, 9, 11, 15, 21].map(sz => `<option value="${sz}" ${kw.w === sz ? 'selected' : ''}>${sz}x${sz}</option>`).join('')}
                         </select>
+                    </div>
+                `;
+            }
+            if ('window_size' in kw) {
+                controlsHtml += `
+                    <div class="kwarg-row">
+                        <span class="kwarg-label">Окно window_size (нечётный):</span>
+                        <input type="number" step="2" min="1" max="51" class="kwarg-input" style="width: 58px;" value="${kw.window_size}" onchange="updateStageKwarg(${idx}, 'window_size', parseInt(this.value), '${mode}')">
                     </div>
                 `;
             }
@@ -1137,16 +1145,72 @@ HTML_TEMPLATE = """<!DOCTYPE html>
             if ('looks' in kw) {
                 controlsHtml += `
                     <div class="kwarg-row">
-                        <span class="kwarg-label">Взгляды L:</span>
-                        <input type="number" step="0.1" min="1.0" max="64.0" class="kwarg-input" style="width: 58px;" value="${kw.looks}" onchange="updateStageKwarg(${idx}, 'looks', parseFloat(this.value), '${mode}')">
+                        <span class="kwarg-label">Взгляды L (looks):</span>
+                        <input type="number" step="0.2" min="0.5" max="64.0" class="kwarg-input" style="width: 58px;" value="${kw.looks}" onchange="updateStageKwarg(${idx}, 'looks', parseFloat(this.value), '${mode}')">
+                    </div>
+                `;
+            }
+            if ('radius' in kw) {
+                controlsHtml += `
+                    <div class="kwarg-row">
+                        <span class="kwarg-label">Радиус поиска radius:</span>
+                        <input type="number" step="1" min="1" max="10" class="kwarg-input" style="width: 58px;" value="${kw.radius}" onchange="updateStageKwarg(${idx}, 'radius', parseInt(this.value), '${mode}')">
+                    </div>
+                `;
+            }
+            if ('patch_rad' in kw) {
+                controlsHtml += `
+                    <div class="kwarg-row">
+                        <span class="kwarg-label">Радиус патча patch_rad:</span>
+                        <input type="number" step="1" min="0" max="5" class="kwarg-input" style="width: 58px;" value="${kw.patch_rad}" onchange="updateStageKwarg(${idx}, 'patch_rad', parseInt(this.value), '${mode}')">
+                    </div>
+                `;
+            }
+            if ('h_param' in kw) {
+                controlsHtml += `
+                    <div class="kwarg-row">
+                        <span class="kwarg-label">Чувствительность h_param:</span>
+                        <input type="number" step="0.1" min="0.05" max="50.0" class="kwarg-input" style="width: 64px;" value="${kw.h_param}" onchange="updateStageKwarg(${idx}, 'h_param', parseFloat(this.value), '${mode}')">
+                    </div>
+                `;
+            }
+            if ('delta_thresh_db' in kw) {
+                controlsHtml += `
+                    <div class="kwarg-row">
+                        <span class="kwarg-label">Порог изменений Δ (дБ):</span>
+                        <input type="number" step="0.2" min="0.1" max="20.0" class="kwarg-input" style="width: 64px;" value="${kw.delta_thresh_db}" onchange="updateStageKwarg(${idx}, 'delta_thresh_db', parseFloat(this.value), '${mode}')">
+                    </div>
+                `;
+            }
+            if ('d' in kw) {
+                controlsHtml += `
+                    <div class="kwarg-row">
+                        <span class="kwarg-label">Диаметр ядра d:</span>
+                        <input type="number" step="2" min="1" max="25" class="kwarg-input" style="width: 58px;" value="${kw.d}" onchange="updateStageKwarg(${idx}, 'd', parseInt(this.value), '${mode}')">
+                    </div>
+                `;
+            }
+            if ('sigma_color' in kw) {
+                controlsHtml += `
+                    <div class="kwarg-row">
+                        <span class="kwarg-label">Радиометр. σ_color:</span>
+                        <input type="number" step="0.02" min="0.01" max="5.0" class="kwarg-input" style="width: 64px;" value="${kw.sigma_color}" onchange="updateStageKwarg(${idx}, 'sigma_color', parseFloat(this.value), '${mode}')">
+                    </div>
+                `;
+            }
+            if ('sigma_space' in kw) {
+                controlsHtml += `
+                    <div class="kwarg-row">
+                        <span class="kwarg-label">Пространств. σ_space:</span>
+                        <input type="number" step="0.5" min="0.2" max="50.0" class="kwarg-input" style="width: 64px;" value="${kw.sigma_space}" onchange="updateStageKwarg(${idx}, 'sigma_space', parseFloat(this.value), '${mode}')">
                     </div>
                 `;
             }
             if ('damping' in kw) {
                 controlsHtml += `
                     <div class="kwarg-row">
-                        <span class="kwarg-label">Затухание a:</span>
-                        <input type="number" step="0.5" min="0.5" max="10.0" class="kwarg-input" style="width: 52px;" value="${kw.damping}" onchange="updateStageKwarg(${idx}, 'damping', parseFloat(this.value), '${mode}')">
+                        <span class="kwarg-label">Затухание damping:</span>
+                        <input type="number" step="0.5" min="0.2" max="15.0" class="kwarg-input" style="width: 58px;" value="${kw.damping}" onchange="updateStageKwarg(${idx}, 'damping', parseFloat(this.value), '${mode}')">
                     </div>
                 `;
             }
@@ -1169,31 +1233,63 @@ HTML_TEMPLATE = """<!DOCTYPE html>
             if ('alpha' in kw) {
                 controlsHtml += `
                     <div class="kwarg-row">
-                        <span class="kwarg-label">Дробный порядок α:</span>
-                        <input type="number" step="0.05" min="0.1" max="2.0" class="kwarg-input" style="width: 58px;" value="${kw.alpha}" onchange="updateStageKwarg(${idx}, 'alpha', parseFloat(this.value), '${mode}')">
+                        <span class="kwarg-label">Параметр регуляризации α:</span>
+                        <input type="number" step="0.05" min="0.005" max="10.0" class="kwarg-input" style="width: 64px;" value="${kw.alpha}" onchange="updateStageKwarg(${idx}, 'alpha', parseFloat(this.value), '${mode}')">
+                    </div>
+                `;
+            }
+            if ('lambda_tv' in kw) {
+                controlsHtml += `
+                    <div class="kwarg-row">
+                        <span class="kwarg-label">Вес регуляризации λ_tv:</span>
+                        <input type="number" step="0.05" min="0.01" max="20.0" class="kwarg-input" style="width: 64px;" value="${kw.lambda_tv}" onchange="updateStageKwarg(${idx}, 'lambda_tv', parseFloat(this.value), '${mode}')">
+                    </div>
+                `;
+            }
+            if ('K' in kw) {
+                controlsHtml += `
+                    <div class="kwarg-row">
+                        <span class="kwarg-label">Итерации решателя K:</span>
+                        <input type="number" step="1" min="1" max="100" class="kwarg-input" style="width: 58px;" value="${kw.K}" onchange="updateStageKwarg(${idx}, 'K', parseInt(this.value), '${mode}')">
+                    </div>
+                `;
+            }
+            if ('n_admm' in kw) {
+                controlsHtml += `
+                    <div class="kwarg-row">
+                        <span class="kwarg-label">Итерации ADMM n_admm:</span>
+                        <input type="number" step="1" min="1" max="50" class="kwarg-input" style="width: 58px;" value="${kw.n_admm}" onchange="updateStageKwarg(${idx}, 'n_admm', parseInt(this.value), '${mode}')">
                     </div>
                 `;
             }
             if ('n_iter' in kw) {
                 controlsHtml += `
                     <div class="kwarg-row">
-                        <span class="kwarg-label">Число итераций:</span>
-                        <input type="number" step="1" min="1" max="50" class="kwarg-input" style="width: 52px;" value="${kw.n_iter}" onchange="updateStageKwarg(${idx}, 'n_iter', parseInt(this.value), '${mode}')">
+                        <span class="kwarg-label">Число итераций n_iter:</span>
+                        <input type="number" step="1" min="1" max="100" class="kwarg-input" style="width: 58px;" value="${kw.n_iter}" onchange="updateStageKwarg(${idx}, 'n_iter', parseInt(this.value), '${mode}')">
+                    </div>
+                `;
+            }
+            if ('dt' in kw) {
+                controlsHtml += `
+                    <div class="kwarg-row">
+                        <span class="kwarg-label">Шаг диффузии dt:</span>
+                        <input type="number" step="0.02" min="0.005" max="0.95" class="kwarg-input" style="width: 64px;" value="${kw.dt}" onchange="updateStageKwarg(${idx}, 'dt', parseFloat(this.value), '${mode}')">
                     </div>
                 `;
             }
             if ('max_iter' in kw) {
                 controlsHtml += `
                     <div class="kwarg-row">
-                        <span class="kwarg-label">Макс. итераций:</span>
-                        <input type="number" step="1" min="1" max="50" class="kwarg-input" style="width: 52px;" value="${kw.max_iter}" onchange="updateStageKwarg(${idx}, 'max_iter', parseInt(this.value), '${mode}')">
+                        <span class="kwarg-label">Макс. итераций max_iter:</span>
+                        <input type="number" step="1" min="1" max="50" class="kwarg-input" style="width: 58px;" value="${kw.max_iter}" onchange="updateStageKwarg(${idx}, 'max_iter', parseInt(this.value), '${mode}')">
                     </div>
                 `;
             }
             if ('tol' in kw) {
                 controlsHtml += `
                     <div class="kwarg-row">
-                        <span class="kwarg-label">Порог сходимости:</span>
+                        <span class="kwarg-label">Порог сходимости tol:</span>
                         <input type="number" step="0.0001" min="0.00001" max="0.01" class="kwarg-input" style="width: 72px;" value="${kw.tol}" onchange="updateStageKwarg(${idx}, 'tol', parseFloat(this.value), '${mode}')">
                     </div>
                 `;
@@ -1211,14 +1307,29 @@ HTML_TEMPLATE = """<!DOCTYPE html>
             const stages = mode === 'gis' ? customStages : benchCustomStages;
             const stage = stages[idx];
             if (!stage || !stage.kwargs || !Number.isFinite(Number(val))) return;
-            let nextValue = Math.trunc(Number(val));
+            const intKeys = new Set(['w', 'window_size', 'win', 'temporal_count', 'patch_size', 'overlap', 'radius', 'patch_rad', 'd', 'K', 'n_admm', 'n_iter', 'max_iter']);
+            let nextValue = intKeys.has(key) ? Math.trunc(Number(val)) : Number(val);
             if (key === 'win') nextValue = Math.max(1, Math.min(8191, Math.round((nextValue - 1) / 2) * 2 + 1));
+            if (key === 'window_size') nextValue = Math.max(1, Math.min(51, Math.round((nextValue - 1) / 2) * 2 + 1));
+            if (key === 'd') nextValue = Math.max(1, Math.min(25, Math.round((nextValue - 1) / 2) * 2 + 1));
             if (key === 'temporal_count') nextValue = Math.max(0, Math.min(64, nextValue));
             if (key === 'patch_size') {
                 nextValue = Math.max(1, Math.min(2048, nextValue));
                 stage.kwargs.overlap = Math.min(Number(stage.kwargs.overlap) || 0, nextValue - 1);
             }
             if (key === 'overlap') nextValue = Math.max(0, Math.min(Number(stage.kwargs.patch_size) - 1, nextValue));
+            if (key === 'radius') nextValue = Math.max(1, Math.min(10, nextValue));
+            if (key === 'patch_rad') nextValue = Math.max(0, Math.min(5, nextValue));
+            if (key === 'K' || key === 'n_iter' || key === 'max_iter') nextValue = Math.max(1, Math.min(100, nextValue));
+            if (key === 'n_admm') nextValue = Math.max(1, Math.min(50, nextValue));
+            if (key === 'looks') nextValue = Math.max(0.5, Math.min(64.0, nextValue));
+            if (key === 'h_param') nextValue = Math.max(0.05, Math.min(50.0, nextValue));
+            if (key === 'alpha') nextValue = Math.max(0.005, Math.min(10.0, nextValue));
+            if (key === 'lambda_tv') nextValue = Math.max(0.01, Math.min(20.0, nextValue));
+            if (key === 'dt') nextValue = Math.max(0.005, Math.min(0.95, nextValue));
+            if (key === 'sigma_color') nextValue = Math.max(0.01, Math.min(5.0, nextValue));
+            if (key === 'sigma_space') nextValue = Math.max(0.2, Math.min(50.0, nextValue));
+            if (key === 'delta_thresh_db') nextValue = Math.max(0.1, Math.min(20.0, nextValue));
             stage.kwargs[key] = nextValue;
             if (mode === 'gis') renderCustomStages();
             else renderBenchCustomStages();

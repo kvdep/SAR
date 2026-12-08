@@ -230,6 +230,9 @@ def _apply_tau_p_1ch(
     где u_bar, v_bar - пилотные оценки локального среднего 3х3.
     """
     img_c = np.maximum(img.astype(np.float64), 1e-8)
+    radius = max(1, int(radius))
+    h_param = float(h_param)
+    looks = max(0.5, float(looks))
     H, W = img_c.shape
 
     # Пилотная оценка локального среднего для стабильного расчета весов
@@ -376,6 +379,9 @@ def _apply_srad_1ch(img: np.ndarray, n_iter: int = 15, dt: float = 0.05, looks: 
     Коэффициент проводимости c(q) рассчитывается через мгновенный коэффициент вариации q.
     """
     I = np.maximum(img.astype(np.float64), 1e-8)
+    n_iter = max(1, int(n_iter))
+    dt = float(dt)
+    looks = max(0.5, float(looks))
     q0 = 1.0 / np.sqrt(looks)
     rho = 0.05
     for t in range(n_iter):
@@ -446,6 +452,10 @@ def _apply_dpad_1ch(
     Коэффициент диффузии управляется взвешиванием Куана, предотвращая размытие точечных целей.
     """
     I = np.maximum(img.astype(np.float64), 1e-8)
+    n_iter = max(1, int(n_iter))
+    dt = float(dt)
+    looks = max(0.5, float(looks))
+    win = max(1, int(win))
     cu_sq = 1.0 / looks
     c_max_sq = (1.0 + 2.0 / np.sqrt(looks)) * cu_sq
     k = np.ones((win, win), dtype=np.float64) / (win * win)
@@ -515,6 +525,9 @@ def _apply_mulog_tv_1ch(
     Включает проксимальный шаг Фишера-Типпетта через метод Ньютона-Рафсона
     и проекционный шаг Chambolle TV.
     """
+    looks = max(0.5, float(looks))
+    lambda_tv = max(1e-4, float(lambda_tv))
+    n_admm = max(1, int(n_admm))
     y = np.log(np.maximum(img.astype(np.float64), 1e-8))
     x = y.copy()
     v = y.copy()
@@ -595,6 +608,9 @@ def _apply_guided_nlm_1ch(
 ) -> np.ndarray:
     """Нелокальные средние с управляющим пилотным изображением и критерием отбора Неймана-Пирсона (Vitale et al. 2019)."""
     I = np.maximum(img.astype(np.float64), 1e-8)
+    looks = max(0.5, float(looks))
+    radius = max(1, int(radius))
+    h_param = float(h_param)
     k = np.ones((3, 3), dtype=np.float64) / 9.0
     pilot = np.maximum(ndimage.convolve(I, k, mode="reflect"), 1e-8)
     
@@ -656,6 +672,8 @@ def filter_guided_nlm(
 def _apply_wavelet_bayes_1ch(img: np.ndarray, looks: float = 4.4, win: int = 5) -> np.ndarray:
     """Гомоморфное байесовское сжатие вейвлет-коэффициентов с компенсацией смещения Фишера-Типпетта (Mastriani 2016)."""
     import scipy.special as special
+    looks = max(0.5, float(looks))
+    win = _validate_quegan_window(int(win))
     H_orig, W_orig = img.shape
     pad_h = H_orig % 2
     pad_w = W_orig % 2
@@ -813,6 +831,10 @@ def _apply_ppb_gamma_1ch(
 ) -> np.ndarray:
     """Вероятностный патч-фильтр на основе логарифмического правдоподобия Гамма (PPB, Deledalle et al. 2009)."""
     I = np.maximum(img.astype(np.float64), 1e-8)
+    looks = max(0.5, float(looks))
+    radius = max(1, int(radius))
+    patch_rad = max(0, int(patch_rad))
+    h_param = float(h_param)
     p_size = (2 * patch_rad + 1)**2
     k_patch = np.ones((2 * patch_rad + 1, 2 * patch_rad + 1), dtype=np.float64)
     
@@ -870,6 +892,9 @@ def _apply_sdd_ql_1ch(
     Исключает ступенчатость TV при сохранении крутых фронтов перепада интенсивности.
     """
     g = np.maximum(img.astype(np.float64), 1e-8)
+    lambda_tv = max(1e-4, float(lambda_tv))
+    alpha = float(alpha)
+    n_iter = max(1, int(n_iter))
     f = g.copy()
     eps = 1e-2
     
