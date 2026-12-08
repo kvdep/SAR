@@ -267,23 +267,23 @@ def filter_kuan(vv: np.ndarray, vh: np.ndarray, window_size: int = 5, looks: flo
 def _frost_1ch(img: np.ndarray, window_size: int = 5, damping: float = 2.0) -> np.ndarray:
     img = img.astype(np.float32)
     rad = window_size // 2
-    y, x = np.mgrid[-rad:rad+1, -rad:rad+1]
-    dist = np.sqrt(x*x + y*y).astype(np.float32)
     mean = ndimage.uniform_filter(img, size=window_size)
     mean_sq = ndimage.uniform_filter(img * img, size=window_size)
     var = np.maximum(mean_sq - mean * mean, 0.0)
     ci = np.sqrt(var) / (mean + 1e-8)
 
     pad = np.pad(img, rad, mode='reflect')
-    h, w = img.shape
-    out = np.empty_like(img)
-    for i in range(h):
-        for j in range(w):
-            patch = pad[i:i+window_size, j:j+window_size]
-            k = damping * ci[i, j]
-            weights = np.exp(-k * dist)
-            out[i, j] = np.sum(patch * weights) / (np.sum(weights) + 1e-8)
-    return out
+    h, w_img = img.shape
+    num = np.zeros_like(img)
+    denom = np.zeros_like(img)
+    for dy in range(-rad, rad + 1):
+        for dx in range(-rad, rad + 1):
+            dist_val = float(np.sqrt(dy * dy + dx * dx))
+            w_patch = np.exp(-damping * ci * dist_val)
+            shifted = pad[rad + dy : rad + dy + h, rad + dx : rad + dx + w_img]
+            num += w_patch * shifted
+            denom += w_patch
+    return (num / (denom + 1e-8)).astype(np.float32)
 
 @register_filter(
     filter_id="frost",
@@ -306,24 +306,23 @@ def _enhanced_frost_1ch(img: np.ndarray, window_size: int = 5, damping: float = 
     ci = np.sqrt(var) / (mean + 1e-8)
 
     rad = window_size // 2
-    y, x = np.mgrid[-rad:rad+1, -rad:rad+1]
-    dist = np.sqrt(x*x + y*y).astype(np.float32)
     pad = np.pad(img, rad, mode='reflect')
-    h, w = img.shape
-    out = np.empty_like(img)
-    for i in range(h):
-        for j in range(w):
-            c = ci[i, j]
-            if c <= cu:
-                out[i, j] = mean[i, j]
-            elif c >= cmax:
-                out[i, j] = img[i, j]
-            else:
-                patch = pad[i:i+window_size, j:j+window_size]
-                k = damping * (c - cu) / max(cmax - c, 1e-6)
-                weights = np.exp(-k * dist)
-                out[i, j] = np.sum(patch * weights) / (np.sum(weights) + 1e-8)
-    return out
+    h, w_img = img.shape
+
+    k = damping * (ci - cu) / np.maximum(cmax - ci, 1e-6)
+    num = np.zeros_like(img)
+    denom = np.zeros_like(img)
+    for dy in range(-rad, rad + 1):
+        for dx in range(-rad, rad + 1):
+            dist_val = float(np.sqrt(dy * dy + dx * dx))
+            w_patch = np.exp(-k * dist_val)
+            shifted = pad[rad + dy : rad + dy + h, rad + dx : rad + dx + w_img]
+            num += w_patch * shifted
+            denom += w_patch
+
+    filtered = num / (denom + 1e-8)
+    out = np.where(ci <= cu, mean, np.where(ci >= cmax, img, filtered))
+    return out.astype(np.float32)
 
 @register_filter(
     filter_id="enhanced_frost",
@@ -477,10 +476,11 @@ def _run_dl_tiled(
     patch_size: int = 256,
     overlap: int = 32,
     max_tiles: int = 4096,
+    batch_size: int = 32,
 ) -> np.ndarray:
-    """Инференс по тайлам; kwargs управляют размером тайла и перекрытием."""
-    if isinstance(patch_size, bool) or int(patch_size) != patch_size or not 1 <= int(patch_size) <= 768:
-        raise ValueError("patch_size должен быть целым числом от 1 до 768; 1024x1024 почти исчерпывает видеопамять 8 GiB")
+    """Инференс по тайлам с батчингом и AMP на GPU; kwargs управляют patch_size и overlap."""
+    if isinstance(patch_size, bool) or int(patch_size) != patch_size or not 1 <= int(patch_size) <= 2048:
+        raise ValueError("patch_size должен быть целым числом от 1 до 2048")
     if isinstance(overlap, bool) or int(overlap) != overlap:
         raise ValueError("overlap должен быть целым числом")
     if int(overlap) < 0 or int(overlap) >= int(patch_size):
@@ -501,6 +501,7 @@ def _run_dl_tiled(
             f"Сетка содержит {tile_count} тайлов, лимит max_tiles={int(max_tiles)}; "
             "увеличьте patch_size, уменьшите overlap или задайте больший max_tiles."
         )
+
     v_min, v_max = float(np.min(source)), float(np.percentile(source, 99.5))
     norm = np.clip((source - v_min) / max(v_max - v_min, 1e-6), 0.0, 1.0)
     pad_h, pad_w = max(0, patch_size - height), max(0, patch_size - width)
@@ -510,23 +511,53 @@ def _run_dl_tiled(
     y_points = _dl_tile_starts(padded_h, patch_size, overlap)
     x_points = _dl_tile_starts(padded_w, patch_size, overlap)
 
+    coords = [(y, x) for y in y_points for x in x_points]
+    if patch_size >= 512:
+        effective_batch = 1
+    elif patch_size >= 256:
+        effective_batch = max(1, min(int(batch_size), 8))
+    elif patch_size >= 64:
+        effective_batch = max(1, min(int(batch_size), 32))
+    else:
+        effective_batch = max(1, int(batch_size) * 4)
+
     accum = np.zeros((padded_h, padded_w), dtype=np.float32)
     weight = np.zeros((padded_h, padded_w), dtype=np.float32)
     hann_1d = np.hanning(patch_size).astype(np.float32)
     hann_2d = np.outer(hann_1d, hann_1d) + np.float32(1e-4)
-    with torch.inference_mode():
 
-        for y in y_points:
-            for x in x_points:
-                crop = np.ascontiguousarray(padded[y:y + patch_size, x:x + patch_size])
-                tensor = torch.from_numpy(crop).unsqueeze(0).unsqueeze(0).to(device)
-                output = model(tensor).squeeze(0).squeeze(0).cpu().numpy()
-                accum[y:y + patch_size, x:x + patch_size] += output * hann_2d
+    use_gpu = (device.type == "cuda") and any(p.is_cuda for p in model.parameters())
+    target_device = next((p.device for p in model.parameters()), torch.device("cpu"))
+    use_amp = use_gpu and (patch_size >= 512)
+
+    with torch.inference_mode():
+        for start in range(0, len(coords), effective_batch):
+            chunk = coords[start:start + effective_batch]
+            batch_np = np.stack(
+                [np.ascontiguousarray(padded[y:y + patch_size, x:x + patch_size]) for y, x in chunk],
+                axis=0,
+            )[:, np.newaxis, :, :]
+            tensor = torch.from_numpy(batch_np).to(target_device)
+            with torch.amp.autocast("cuda", enabled=use_amp):
+                outputs = model(tensor).float().squeeze(1).cpu().numpy()
+            for (y, x), out_tile in zip(chunk, outputs):
+                accum[y:y + patch_size, x:x + patch_size] += out_tile * hann_2d
                 weight[y:y + patch_size, x:x + patch_size] += hann_2d
 
     result = accum[:height, :width] / np.maximum(weight[:height, :width], 1e-8)
     denorm = result * (v_max - v_min) + v_min
     return np.maximum(denorm, 1e-8).astype(np.float32)
+
+
+def _execute_dl_filter(model: Optional[nn.Module], vv: np.ndarray, vh: np.ndarray, default_patch: int = 256, default_overlap: int = 32, **kwargs) -> Tuple[np.ndarray, np.ndarray]:
+    patch_size = kwargs.get("patch_size", default_patch)
+    overlap = kwargs.get("overlap", default_overlap)
+    max_tiles = kwargs.get("max_tiles", 4096)
+    batch_size = kwargs.get("batch_size", 32)
+    return (
+        _run_dl_tiled(model, vv, patch_size=patch_size, overlap=overlap, max_tiles=max_tiles, batch_size=batch_size),
+        _run_dl_tiled(model, vh, patch_size=patch_size, overlap=overlap, max_tiles=max_tiles, batch_size=batch_size),
+    )
 
 
 @register_filter(
@@ -539,7 +570,7 @@ def _run_dl_tiled(
 )
 def filter_resnet(vv: np.ndarray, vh: np.ndarray, **kwargs) -> Tuple[np.ndarray, np.ndarray]:
     m = get_model("resnet")
-    return _run_dl_tiled(m, vv), _run_dl_tiled(m, vh)
+    return _execute_dl_filter(m, vv, vh, **kwargs)
 
 
 @register_filter(
@@ -552,7 +583,7 @@ def filter_resnet(vv: np.ndarray, vh: np.ndarray, **kwargs) -> Tuple[np.ndarray,
 )
 def filter_merlin_dense(vv: np.ndarray, vh: np.ndarray, **kwargs) -> Tuple[np.ndarray, np.ndarray]:
     m = get_model("mer_dense")
-    return _run_dl_tiled(m, vv), _run_dl_tiled(m, vh)
+    return _execute_dl_filter(m, vv, vh, **kwargs)
 
 
 @register_filter(
@@ -565,7 +596,7 @@ def filter_merlin_dense(vv: np.ndarray, vh: np.ndarray, **kwargs) -> Tuple[np.nd
 )
 def filter_merlin_cbam(vv: np.ndarray, vh: np.ndarray, **kwargs) -> Tuple[np.ndarray, np.ndarray]:
     m = get_model("mer_cbam")
-    return _run_dl_tiled(m, vv), _run_dl_tiled(m, vh)
+    return _execute_dl_filter(m, vv, vh, **kwargs)
 
 
 @register_filter(
@@ -578,7 +609,7 @@ def filter_merlin_cbam(vv: np.ndarray, vh: np.ndarray, **kwargs) -> Tuple[np.nda
 )
 def filter_merlin_res(vv: np.ndarray, vh: np.ndarray, **kwargs) -> Tuple[np.ndarray, np.ndarray]:
     m = get_model("mer_res")
-    return _run_dl_tiled(m, vv), _run_dl_tiled(m, vh)
+    return _execute_dl_filter(m, vv, vh, **kwargs)
 
 
 @register_filter(
@@ -591,7 +622,7 @@ def filter_merlin_res(vv: np.ndarray, vh: np.ndarray, **kwargs) -> Tuple[np.ndar
 )
 def filter_merlin_base(vv: np.ndarray, vh: np.ndarray, **kwargs) -> Tuple[np.ndarray, np.ndarray]:
     m = get_model("mer_base")
-    return _run_dl_tiled(m, vv), _run_dl_tiled(m, vh)
+    return _execute_dl_filter(m, vv, vh, **kwargs)
 
 
 @register_filter(
@@ -604,7 +635,7 @@ def filter_merlin_base(vv: np.ndarray, vh: np.ndarray, **kwargs) -> Tuple[np.nda
 )
 def filter_merlin_blind(vv: np.ndarray, vh: np.ndarray, **kwargs) -> Tuple[np.ndarray, np.ndarray]:
     m = get_model("mer_blind")
-    return _run_dl_tiled(m, vv), _run_dl_tiled(m, vh)
+    return _execute_dl_filter(m, vv, vh, **kwargs)
 
 
 @register_filter(
@@ -617,7 +648,7 @@ def filter_merlin_blind(vv: np.ndarray, vh: np.ndarray, **kwargs) -> Tuple[np.nd
 )
 def filter_merlin_gammamle(vv: np.ndarray, vh: np.ndarray, **kwargs) -> Tuple[np.ndarray, np.ndarray]:
     m = get_model("mer_gammamle")
-    return _run_dl_tiled(m, vv), _run_dl_tiled(m, vh)
+    return _execute_dl_filter(m, vv, vh, **kwargs)
 
 
 @register_filter(
@@ -626,16 +657,18 @@ def filter_merlin_gammamle(vv: np.ndarray, vh: np.ndarray, **kwargs) -> Tuple[np
     category="dl",
     default_kwargs={"patch_size": 256, "overlap": 32},
     is_gpu=True,
-    description="Сверхглубокая 10-слойная модель MERLIN (4.57M параметров)."
+    description="Проектная 10-слойная модель, применяемая к intensity/GRD. Имя MERLIN не означает воспроизведение исходного SLC real/imag self-supervised обучения.",
+    last_modified="2026-12-07",
 )
 def filter_merlin_extremedeep(vv: np.ndarray, vh: np.ndarray, **kwargs) -> Tuple[np.ndarray, np.ndarray]:
     m = get_model("mer_extremedeep")
     patch_size = kwargs.get("patch_size", 256)
     overlap = kwargs.get("overlap", 32)
     max_tiles = kwargs.get("max_tiles", 4096)
+    batch_size = kwargs.get("batch_size", 32)
     return (
-        _run_dl_tiled(m, vv, patch_size=patch_size, overlap=overlap, max_tiles=max_tiles),
-        _run_dl_tiled(m, vh, patch_size=patch_size, overlap=overlap, max_tiles=max_tiles),
+        _run_dl_tiled(m, vv, patch_size=patch_size, overlap=overlap, max_tiles=max_tiles, batch_size=batch_size),
+        _run_dl_tiled(m, vh, patch_size=patch_size, overlap=overlap, max_tiles=max_tiles, batch_size=batch_size),
     )
 
 
@@ -649,7 +682,7 @@ def filter_merlin_extremedeep(vv: np.ndarray, vh: np.ndarray, **kwargs) -> Tuple
 )
 def filter_restormer(vv: np.ndarray, vh: np.ndarray, **kwargs) -> Tuple[np.ndarray, np.ndarray]:
     m = get_model("restormer")
-    return _run_dl_tiled(m, vv, patch_size=48, overlap=12), _run_dl_tiled(m, vh, patch_size=48, overlap=12)
+    return _execute_dl_filter(m, vv, vh, default_patch=48, default_overlap=12, **kwargs)
 
 
 @register_filter(
@@ -662,7 +695,7 @@ def filter_restormer(vv: np.ndarray, vh: np.ndarray, **kwargs) -> Tuple[np.ndarr
 )
 def filter_yolo26_s(vv: np.ndarray, vh: np.ndarray, **kwargs) -> Tuple[np.ndarray, np.ndarray]:
     m = get_model("yolo26_s")
-    return _run_dl_tiled(m, vv), _run_dl_tiled(m, vh)
+    return _execute_dl_filter(m, vv, vh, **kwargs)
 
 
 @register_filter(
@@ -675,7 +708,7 @@ def filter_yolo26_s(vv: np.ndarray, vh: np.ndarray, **kwargs) -> Tuple[np.ndarra
 )
 def filter_yolo26_n(vv: np.ndarray, vh: np.ndarray, **kwargs) -> Tuple[np.ndarray, np.ndarray]:
     m = get_model("yolo26_n")
-    return _run_dl_tiled(m, vv), _run_dl_tiled(m, vh)
+    return _execute_dl_filter(m, vv, vh, **kwargs)
 
 
 # -----------------------------------------------------------------------------

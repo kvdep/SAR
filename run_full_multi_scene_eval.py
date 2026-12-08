@@ -20,6 +20,7 @@ if MODULE_DIR not in sys.path:
 
 from config import SCENES_REGISTRY, load_scene_rasters
 from filter_registry import FilterRegistry, compute_metrics
+from temporal_holdout import split_temporal_holdout
 import filters_suite
 import filters_proposed
 
@@ -32,34 +33,54 @@ def evaluate_scene(scene_id: str):
     H, W = vv.shape
     
     s_data = np.load(sc.seasons_file) if os.path.exists(sc.seasons_file) else None
-    stack_vv = []
-    stack_vh = []
-    ref2_vv = None
+    stack_names = []
+    raw_stack_vv = []
+    raw_stack_vh = []
     if s_data is not None:
         for s in ["winter", "spring", "summer", "autumn"]:
-            if f"{s}_vv" in s_data:
-                arr_vv = s_data[f"{s}_vv"].astype(np.float32)
-                arr_vh = s_data[f"{s}_vh"].astype(np.float32)
-                if arr_vv.shape != (H, W):
-                    arr_vv = np.array(Image.fromarray(arr_vv).resize((W, H), Image.Resampling.BILINEAR))
-                    arr_vh = np.array(Image.fromarray(arr_vh).resize((W, H), Image.Resampling.BILINEAR))
-                stack_vv.append(arr_vv)
-                stack_vh.append(arr_vh)
-        for s in ["summer", "autumn", "winter"]:
-            if f"{s}_vv" in s_data:
-                arr_ref = s_data[f"{s}_vv"].astype(np.float32)
-                if arr_ref.shape != (H, W):
-                    arr_ref = np.array(Image.fromarray(arr_ref).resize((W, H), Image.Resampling.BILINEAR))
-                ref2_vv = arr_ref
-                break
+            if f"{s}_vv" in s_data and f"{s}_vh" in s_data:
+                stack_names.append(s)
+                raw_stack_vv.append(s_data[f"{s}_vv"].astype(np.float32))
+                raw_stack_vh.append(s_data[f"{s}_vh"].astype(np.float32))
+
+    input_seasons, reference_season = split_temporal_holdout(stack_names, "spring")
+    season_indices = {name: idx for idx, name in enumerate(stack_names)}
+    temporal_positions = [season_indices[name] for name in input_seasons]
+    stack_vv = []
+    stack_vh = []
+    for s in input_seasons:
+        idx = season_indices[s]
+        arr_vv = raw_stack_vv[idx]
+        arr_vh = raw_stack_vh[idx]
+        if arr_vv.shape != (H, W):
+            arr_vv = np.array(Image.fromarray(arr_vv).resize((W, H), Image.Resampling.BILINEAR))
+            arr_vh = np.array(Image.fromarray(arr_vh).resize((W, H), Image.Resampling.BILINEAR))
+        stack_vv.append(arr_vv)
+        stack_vh.append(arr_vh)
+
+    temporal_target_index = input_seasons.index("spring") if "spring" in input_seasons else None
+    ref2_vv = None
+    if reference_season is not None and f"{reference_season}_vv" in s_data:
+        arr_ref = s_data[f"{reference_season}_vv"].astype(np.float32)
+        if arr_ref.shape != (H, W):
+            arr_ref = np.array(Image.fromarray(arr_ref).resize((W, H), Image.Resampling.BILINEAR))
+        ref2_vv = arr_ref
 
     all_filters = FilterRegistry.list_all()
     scene_results = {}
 
     for fid, spec in all_filters.items():
+        exec_kwargs = {
+            "temporal_stack_vv": stack_vv,
+            "temporal_stack_vh": stack_vh,
+        }
+        if fid == "quegan_yu" and temporal_target_index is not None:
+            exec_kwargs["temporal_target_index"] = temporal_target_index
+            exec_kwargs["temporal_positions"] = temporal_positions
+
         # Прогрев
         try:
-            spec.execute(vv, vh, temporal_stack_vv=stack_vv, temporal_stack_vh=stack_vh)
+            spec.execute(vv, vh, **exec_kwargs)
             if torch.cuda.is_available():
                 torch.cuda.synchronize()
         except Exception as e:
@@ -74,7 +95,7 @@ def evaluate_scene(scene_id: str):
             if torch.cuda.is_available():
                 torch.cuda.synchronize()
             t0 = time.perf_counter()
-            out_vv, out_vh = spec.execute(vv, vh, temporal_stack_vv=stack_vv, temporal_stack_vh=stack_vh)
+            out_vv, out_vh = spec.execute(vv, vh, **exec_kwargs)
             if torch.cuda.is_available():
                 torch.cuda.synchronize()
             t1 = time.perf_counter()

@@ -8,12 +8,12 @@ from __future__ import annotations
 import json
 import os
 import sys
-import gspread
+from benchmark_sorting import prepare_benchmark_rows
+from google_sheets_sync import load_csv_rows, sync_google_sheets
 
-KEY_FILE = r"D:\ПРОФ\ВУЗ\ВТСК\ОМЕЛА GIT\src\parsers\dem_model\key.json"
 SPREADSHEET_ID = "1YEs-cI4B9psDM4BgwuNZ_6riWJSGwavIZfLXkDCa6ak"
 
-def build_sheets_payload(results_dict: dict, ranking_key: str = "judge2_mse_ln"):
+def _legacy_build_sheets_payload(results_dict: dict, ranking_key: str = "judge2_mse_ln"):
     """Формирует строки таблицы, отсортированные по ключевой метрике (по возрастанию ошибки MSE_ln)."""
     headers = [
         "Название метода",
@@ -38,11 +38,13 @@ def build_sheets_payload(results_dict: dict, ranking_key: str = "judge2_mse_ln")
 
     # Сортировка: наименьший MSE_ln идет первым (ошибочные/взрывные методы в конце)
     def sort_key(item):
+        status = item[1].get("judge1_status", "")
+        pass_order = 0 if status == "PASS" else 1
         val = item[1].get(ranking_key, 999999.0)
         # Обработка NaN / None / inf
         if val is None or not (isinstance(val, (int, float))):
-            return 999999.0
-        return val
+            val = 999999.0
+        return (pass_order, val)
 
     sorted_items = sorted(results_dict.items(), key=sort_key)
 
@@ -72,6 +74,11 @@ def build_sheets_payload(results_dict: dict, ranking_key: str = "judge2_mse_ln")
 
     return rows
 
+
+def build_sheets_payload(results_dict: dict, ranking_key: str = "judge2_mse_ln"):
+    """Использует общий порядок и не округляет значения после расчёта метрик."""
+    return prepare_benchmark_rows(results_dict)
+
 def generate_conditional_formatting_requests(sheet_id: int, num_rows: int):
     """Создает набор правил градиентной и категориальной раскраски столбцов таблицы."""
     # Цвета (RGBA нормализованные 0.0 - 1.0)
@@ -84,13 +91,13 @@ def generate_conditional_formatting_requests(sheet_id: int, num_rows: int):
     # 1. Очистка старых правил условного форматирования на листе
     # (Выполняется через clearBasicFilter или перезапись)
 
-    # 2. Правила для Вердикта Судьи 1 (столбец C, index 2)
+    # 2. Правила для Вердикта Судьи 1 (столбец B, index 1)
     col_j1 = {
         "sheetId": sheet_id,
         "startRowIndex": 1,
         "endRowIndex": num_rows,
-        "startColumnIndex": 2,
-        "endColumnIndex": 3
+        "startColumnIndex": 1,
+        "endColumnIndex": 2
     }
     # PASS -> Светло-зеленый
     requests.append({
@@ -185,11 +192,11 @@ def generate_conditional_formatting_requests(sheet_id: int, num_rows: int):
         })
 
     # Применение градиентов по столбцам:
-    # Столбец B (индекс 1): Скорость (с) -> меньше = лучше
-    add_gradient(1, min_is_good=True)
-    # Столбец D (индекс 3): Судья 2 RMSE (%) -> меньше = лучше
+    # Столбец C (индекс 2): Судья 2 RMSE (%) -> меньше = лучше
+    add_gradient(2, min_is_good=True)
+    # Столбец D (индекс 3): Судья 2 MSE_ln -> меньше = лучше
     add_gradient(3, min_is_good=True)
-    # Столбец E (индекс 4): Судья 2 MSE_ln -> меньше = лучше
+    # Столбец E (индекс 4): Скорость (с) -> меньше = лучше
     add_gradient(4, min_is_good=True)
     # Столбец F (индекс 5): Судья 1 Bias (дБ) -> 0.00 = идеал
     add_gradient(5, min_is_good=False, midpoint_zero=True)
@@ -207,10 +214,12 @@ def generate_conditional_formatting_requests(sheet_id: int, num_rows: int):
     add_gradient(13, min_is_good=True)
     # Столбец O (индекс 14): SMPI -> меньше = лучше
     add_gradient(14, min_is_good=True)
-    # Столбец Q (индекс 16): PSNR -> больше = лучше
-    add_gradient(16, min_is_good=False)
-    # Столбец R (индекс 17): SSIM -> больше = лучше
+    # Столбец Q (индекс 16): Moran's I -> 0 = идеал
+    add_gradient(16, min_is_good=False, midpoint_zero=True)
+    # Столбец R (индекс 17): PSNR -> больше = лучше
     add_gradient(17, min_is_good=False)
+    # Столбец S (индекс 18): SSIM -> больше = лучше
+    add_gradient(18, min_is_good=False)
 
     return requests
 

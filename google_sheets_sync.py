@@ -29,6 +29,9 @@ def load_csv_rows(path: str) -> List[List[Any]]:
             if value == "":
                 typed.append("")
                 continue
+            if "_" in value:
+                typed.append(value)
+                continue
             try:
                 number = float(value)
             except ValueError:
@@ -277,9 +280,16 @@ def sync_google_sheets(
     """Обновляет только переданные листы, после каждой записи сверяет чтение с CSV-данными."""
     from google.oauth2.service_account import Credentials
     from googleapiclient.discovery import build
+    import httplib2
+    import google_auth_httplib2
 
     credentials = Credentials.from_service_account_file(_key_file(), scopes=SCOPES)
-    service = build("sheets", "v4", credentials=credentials, cache_discovery=False)
+    ca_certs = os.environ.get("SSL_CERT_FILE")
+    if ca_certs and os.path.isfile(ca_certs):
+        http = google_auth_httplib2.AuthorizedHttp(credentials, http=httplib2.Http(ca_certs=ca_certs))
+        service = build("sheets", "v4", http=http, cache_discovery=False)
+    else:
+        service = build("sheets", "v4", credentials=credentials, cache_discovery=False)
     api = service.spreadsheets()
     response = api.get(
         spreadsheetId=spreadsheet_id,

@@ -221,8 +221,8 @@ def _scene_cache_fingerprint(scene: Any) -> str:
         "code_sha256": code_hashes,
         "model_weights": weight_files,
         "runtime": {"numpy": np.__version__, "torch": str(torch.__version__), "device": str(device)},
-        "gis_max_dim": os.environ.get("SAR_GIS_MAX_DIM", "384"),
-        "gis_quality": os.environ.get("SAR_GIS_QUALITY", "65"),
+        "gis_max_dim": os.environ.get("SAR_GIS_MAX_DIM", "768"),
+        "gis_quality": os.environ.get("SAR_GIS_QUALITY", "58"),
         "webp_quality": WEBP_QUALITY,
     }
     encoded = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
@@ -285,11 +285,36 @@ def main():
         print(f"  - [{spec.category}] {fid}: {spec.name}")
 
     app_data: Dict[str, Any] = {}
+    canonical_output = OUTPUT_HTML_PATHS[0]
+    data_js_path = os.path.join(HTML_DIR, "data.js")
+    if os.path.exists(data_js_path):
+        try:
+            with open(data_js_path, "r", encoding="utf-8") as f:
+                content = f.read()
+                idx1 = content.find("window.DATA = ")
+                idx2 = content.find(";\nwindow.FILTER_METADATA")
+                if idx1 != -1 and idx2 != -1:
+                    raw_json = content[idx1 + len("window.DATA = "):idx2].strip()
+                    existing_data = json.loads(raw_json)
+                    if isinstance(existing_data, dict):
+                        app_data.update(existing_data)
+                        print(f"[ИНФОРМАЦИЯ] Загружен существующий кэш сцен из data.js: {list(app_data.keys())}", flush=True)
+        except Exception as e:
+            print(f"[ПРЕДУПРЕЖДЕНИЕ] Не удалось прочитать существующий data.js: {e}", flush=True)
 
     # 1. Обработка всех зарегистрированных полигонов
     print(f"\n[ИНФОРМАЦИЯ] Зарегистрировано полигонов в реестре: {len(SCENES_REGISTRY)}")
+    scenes_filter = os.environ.get("SAR_SCENES", "")
+    allowed_scenes = [s.strip() for s in scenes_filter.split(",") if s.strip()] or None
+    force_rebuild = os.environ.get("SAR_FORCE_REBUILD", "0").strip().lower() in {"1", "true", "yes"}
+    if allowed_scenes:
+        print(f"[ИНФОРМАЦИЯ] Фильтр полигонов (SAR_SCENES): {allowed_scenes}", flush=True)
+    if force_rebuild:
+        print("[ИНФОРМАЦИЯ] SAR_FORCE_REBUILD включен: кэшированные метрики и слои пересчитываются.", flush=True)
     for key, sc in SCENES_REGISTRY.items():
-        print(f"\n---> Обработка полигона: {sc.title} ({key})...")
+        if allowed_scenes and key not in allowed_scenes:
+            continue
+        print(f"\n---> Обработка полигона: {sc.title} ({key})...", flush=True)
         temporal_keys = get_available_temporal_keys(sc)
         print(f"  Доступные временные срезы / даты ({len(temporal_keys)}): {temporal_keys}", flush=True)
         expected_fingerprint = _scene_cache_fingerprint(sc)
@@ -323,11 +348,13 @@ def main():
 
         # Предварительная загрузка многовременного ряда сцены (для Quegan-Yu, TAU-V, Судьи 2)
         s_data = np.load(sc.seasons_file) if os.path.exists(sc.seasons_file) else None
+        stack_names: List[str] = []
         stack_vv = []
         stack_vh = []
         if s_data is not None:
             for s_name in ["winter", "spring", "summer", "autumn"]:
                 if f"{s_name}_vv" in s_data and f"{s_name}_vh" in s_data:
+                    stack_names.append(s_name)
                     stack_vv.append(s_data[f"{s_name}_vv"])
                     stack_vh.append(s_data[f"{s_name}_vh"])
 
@@ -342,7 +369,7 @@ def main():
             has_gt = vv_gt is not None
             s_pipe_dict: Dict[str, Any] = {}
 
-            # Поиск независимой второй даты для кросс-валидации риска MSE (Судья 2)
+            # Следующая дата исключается из входа фильтра и остаётся независимой ссылкой Судьи 2.
             ref2_vv = None
             input_seasons, reference_season = split_temporal_holdout(stack_names, t_key)
             season_indices = {name: index for index, name in enumerate(stack_names)}
@@ -365,6 +392,8 @@ def main():
                 cur_stack_vv.append(arr_v)
                 cur_stack_vh.append(arr_h)
 
+            temporal_target_index = input_seasons.index(t_key) if t_key in input_seasons else None
+
             if ref2_vv is not None and ref2_vv.shape != (H_curr, W_curr):
                 ref2_vv = np.array(Image.fromarray(ref2_vv).resize((W_curr, H_curr), Image.Resampling.BILINEAR))
 
@@ -373,8 +402,12 @@ def main():
             std_raw = float(np.std(vv_raw))
             pt_mask = (vv_raw > (mu_raw + 4.0 * std_raw)).astype(np.float32)
 
-            GIS_MAX_DIM = 384
-            GIS_QUALITY = 65
+            # Пространственное разрешение и качество сжатия WebP для слоев карты.
+            # Дефолт 768px при q58: высокое разрешение без превышения лимита строки V8 (~512 МБ).
+            gis_max_dim_default = 768
+            raw_gis_max_dim = int(os.environ.get("SAR_GIS_MAX_DIM", str(gis_max_dim_default)))
+            GIS_MAX_DIM = raw_gis_max_dim if raw_gis_max_dim > 0 else None
+            GIS_QUALITY = int(os.environ.get("SAR_GIS_QUALITY", "58"))
 
             # Сохранение маски точечных отражателей 1 раз на срез (устранение 350+ дубликатов)
             pt_mask_b64 = array_to_webp_base64(pt_mask, 0.0, 1.0, cmap_name="hot", quality=GIS_QUALITY, max_dim=GIS_MAX_DIM)
@@ -395,8 +428,6 @@ def main():
                 exec_time_ms = (t1_exec - t0_exec) * 1000.0
 
                 vv_db = 10.0 * np.log10(np.maximum(out_vv, 1e-6))
-            temporal_target_index = input_seasons.index(t_key) if t_key in input_seasons else None
-
                 vh_db = 10.0 * np.log10(np.maximum(out_vh, 1e-6))
                 ratio_db = vv_db - vh_db
                 res_ratio = vv_raw / np.maximum(out_vv, 1e-8) if p_id != "raw" else np.ones_like(vv_raw)
@@ -420,6 +451,7 @@ def main():
                         "res_db": array_to_webp_base64(res_db, -6.0, 6.0, cmap_name="bwr", quality=GIS_QUALITY, max_dim=GIS_MAX_DIM),
                     }
                 else:
+                    # Полный набор слоев для каждого метода на любом временном срезе (без пропусков)
                     layers_dict = {
                         "vv": array_to_webp_base64(vv_db, -25.0, 0.0, quality=GIS_QUALITY, max_dim=GIS_MAX_DIM),
                         "vh": array_to_webp_base64(vh_db, -32.0, -8.0, quality=GIS_QUALITY, max_dim=GIS_MAX_DIM),
@@ -457,9 +489,11 @@ def main():
                 }
 
             seasons_dict[t_key] = s_pipe_dict
+            print(f"     [СРЕЗ ГОТОВ] Срез '{t_key}' полигона {key} успешно рассчитан ({len(s_pipe_dict)} фильтров).", flush=True)
 
         # Координатные границы Leaflet: [[lat_min, lon_min], [lat_max, lon_max]]
-        leaflet_bounds = [[sc.bbox[1], sc.bbox[0]], [sc.bbox[3], sc.bbox[2]]]
+        actual_bbox = bbox if (bbox and len(bbox) == 4) else sc.bbox
+        leaflet_bounds = [[actual_bbox[1], actual_bbox[0]], [actual_bbox[3], actual_bbox[2]]]
 
         app_data[key] = {
             "title": sc.title,
@@ -469,6 +503,7 @@ def main():
             "bounds": leaflet_bounds,
             "shape": list(vv_raw.shape),
             "seasons": seasons_dict,
+            "_cache_fingerprint": expected_fingerprint,
         }
         print(f"  [ГОТОВО] Полигон {key}: {len(seasons_dict['spring'])} фильтров x {len(seasons_dict)} срезов.", flush=True)
 
@@ -480,7 +515,7 @@ def main():
         print(f"       -> [АВТОСОХРАНЕНИЕ] Обновлен data.js ({sz_js / (1024*1024):.2f} MB, {len(app_data)} полигонов).", flush=True)
 
     # 2. Обработка эталонов статей (arXiv)
-    print("\n[ИНФОРМАЦИЯ] Обработка эталонных тестовых случаев из научных статей...")
+    print("\n[ИНФОРМАЦИЯ] Обработка эталонных тестовых случаев из научных статей...", flush=True)
     raw_bench = [
         process_bench_case(
             bench_id="vitale",
@@ -543,32 +578,18 @@ def main():
     app_data["_benchmarks"] = [b for b in raw_bench if b is not None]
 
     # 3. Сериализация в единый JSON и внедрение в HTML шаблон
-    print("\n[ИНФОРМАЦИЯ] Сериализация данных в JSON...")
-    data_json = json.dumps(app_data)
-    filter_meta = FilterRegistry.get_metadata()
-    filter_meta_json = json.dumps(filter_meta, ensure_ascii=False)
-
-    os.makedirs(HTML_DIR, exist_ok=True)
+    print("\n[ИНФОРМАЦИЯ] Финализация данных в JSON...", flush=True)
+    canonical_output = OUTPUT_HTML_PATHS[0]
     data_js_path = os.path.join(HTML_DIR, "data.js")
     _save_bundle(app_data, canonical_output, data_js_path)
     sz_js = os.path.getsize(data_js_path)
-    print(f"       -> Размер data.js: {sz_js:,} байт ({sz_js / (1024*1024):.2f} MB)")
-
-    print("[ИНФОРМАЦИЯ] Формирование канонического index.html...")
-    html_content = HTML_TEMPLATE.replace("__DATA_JSON__", "null")
-    html_content = html_content.replace("__FILTER_METADATA_JSON__", "null")
-
-    # 4. Сохранение единственного канонического файла index.html
-    canonical_output = OUTPUT_HTML_PATHS[0]
-    with open(canonical_output, "w", encoding="utf-8") as f:
-        f.write(html_content)
-
     sz_html = os.path.getsize(canonical_output)
+
     print(f"\n[УСПЕХ] Сгенерирован канонический HTML-файл:")
     print(f"       -> {canonical_output}")
     print(f"       -> Размер index.html: {sz_html:,} байт ({sz_html / 1024:.1f} KB)")
     print(f"       -> Данные вынесены в data.js ({sz_js / (1024*1024):.2f} MB), лимит V8 (512 МБ) не превышен.")
-    print(f"[УСПЕХ] Дубликаты исключены. Все библиотеки Leaflet, KaTeX, Marked подключены локально из vendor/ с CDN-фоллбэком.")
+    print(f"[УСПЕХ] Дубликаты исключены. Все библиотеки Leaflet, KaTeX, Marked подключены локально из vendor/ с CDN-фоллбэком.", flush=True)
 
 
 if __name__ == "__main__":

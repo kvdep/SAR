@@ -16,30 +16,15 @@ import run_filter_ablation
 
 class MerlinSourceValidationTests(unittest.TestCase):
     def _complete_rows(self):
-        configs = [
-            ("micro_crop_32px", patch, 0, run_filter_ablation.MICRO_CROP_SIZE)
-            for patch in run_filter_ablation.MERLIN_MICRO_PATCHES
-        ]
-        configs += [
-            ("small_crop_128px", patch, 0, run_filter_ablation.SMALL_CROP_SIZE)
-            for patch in run_filter_ablation.MERLIN_SMALL_PATCHES
-        ]
-        configs += [
-            ("full_scene", patch, int(patch * 0.125), 0)
-            for patch in run_filter_ablation.MERLIN_FULL_PATCHES
-        ]
-        configs += [
-            ("overlap_crop_512px", 256, overlap, run_filter_ablation.OVERLAP_CROP_SIZE)
-            for overlap in run_filter_ablation.MERLIN_OVERLAPS
-        ]
+        configs = run_filter_ablation._merlin_configs()
         return [
             {
                 "scene_id": scene_id, "run_id": "source-1", "git_commit": "abc123",
                 "scope": scope, "patch_size_requested": patch,
-                "overlap_requested": overlap, "crop_px": crop,
+                "overlap_requested": overlap, "crop_px": crop, "run_status": "OK",
             }
             for scene_id in run_filter_ablation.SCENE_IDS
-            for scope, patch, overlap, crop in configs
+            for scope, patch, overlap, crop, _ in configs
         ]
 
     def test_complete_source_rows_keep_original_provenance(self):
@@ -48,23 +33,18 @@ class MerlinSourceValidationTests(unittest.TestCase):
         self.assertEqual(metadata["git_commit"], "abc123")
         self.assertEqual(metadata["provenance"], [{"run_id": "source-1", "git_commit": "abc123"}])
 
-    def test_legacy_sweep_and_multi_run_provenance_are_valid(self):
+    def test_mixed_provenance_and_skipped_rows_are_rejected(self):
         rows = self._complete_rows()
-        legacy_rows = [row for row in rows if row["scope"] != "micro_crop_32px"]
-        legacy = run_filter_ablation._validate_merlin_source_rows(legacy_rows)
-        self.assertEqual(legacy["provenance"], [{"run_id": "source-1", "git_commit": "abc123"}])
+        rows[0]["run_id"] = "other-run"
+        with self.assertRaises(ValueError):
+            run_filter_ablation._validate_merlin_source_rows(rows)
 
-        for row in rows:
-            if row["scope"] == "micro_crop_32px":
-                row["run_id"] = "micro-run"
-                row["git_commit"] = "def456"
-        merged = run_filter_ablation._validate_merlin_source_rows(rows)
-        self.assertEqual(merged["provenance"], [
-            {"run_id": "micro-run", "git_commit": "def456"},
-            {"run_id": "source-1", "git_commit": "abc123"},
-        ])
+        rows = self._complete_rows()
+        rows[0]["run_status"] = "SKIPPED_TILE_LIMIT"
+        with self.assertRaises(ValueError):
+            run_filter_ablation._validate_merlin_source_rows(rows)
 
-    def test_incomplete_or_mixed_source_rows_are_rejected(self):
+    def test_incomplete_or_mixed_commit_rows_are_rejected(self):
         rows = self._complete_rows()
         with self.assertRaises(ValueError):
             run_filter_ablation._validate_merlin_source_rows(rows[:-1])

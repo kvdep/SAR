@@ -1,23 +1,36 @@
 # -*- coding: utf-8 -*-
-"""Экспорт локальной копии таблицы в формате Excel (.xlsx) со всеми 9 вкладками."""
+"""Экспорт локальной копии таблицы оценки методов SAR в формате Excel (.xlsx).
+
+Полностью соответствует структуре Google Таблицы (execute_sheet_update.py):
+- сводный лист по 8 полигонам;
+- 8 листов сцен с названиями в стиле "Холмы и агроландшафт — Беневенто (GT)";
+- лист "Методика расчета метрик" с исчерпывающими пояснениями (включая состав эталона GEE GT);
+- красные шапки #CC0000 (единый эталонный стиль), закрепление первой строки.
+"""
 
 import json
-import openpyxl
-from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
-from openpyxl.utils import get_column_letter
+import os
+import sys
 
+import openpyxl
+from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.utils import get_column_letter
+from benchmark_sorting import prepare_benchmark_rows
+
+# Совпадает с SCENE_TITLES из execute_sheet_update.py
 SCENE_TITLES = {
-    "benevento": "Беневенто (Эталон GEE GT)",
-    "rome": "Рим (Плотная застройка)",
-    "serre_poncon": "Сер-Понсон (Водохранилище)",
-    "forest": "Лес (Тверская область)",
-    "city": "Город (Москва СЗАО)",
-    "water": "Вода (Черное море)",
-    "desert": "Полупустыня (Астрахань)",
-    "mountain": "Эльбрус (Высокогорье)",
+    "benevento": "Холмы и агроландшафт — Беневенто (GT)",
+    "rome": "Плотная застройка — Рим (GT)",
+    "serre_poncon": "Водохранилище и Альпы — Сер-Понсон (GT)",
+    "forest": "Бореальный лес — Тверская область",
+    "city": "Мегаполис и река — Москва СЗАО",
+    "water": "Морская акватория — Черное море",
+    "desert": "Полупустыня — Астраханская область",
+    "mountain": "Высокогорный рельеф — Эльбрус",
 }
 
-def prepare_rows(results_dict: dict, ranking_key: str = "judge2_mse_ln"):
+
+def _legacy_prepare_rows(results_dict: dict, ranking_key: str = "judge2_mse_ln"):
     headers = [
         "Название метода",
         "Скорость (с)",
@@ -35,15 +48,18 @@ def prepare_rows(results_dict: dict, ranking_key: str = "judge2_mse_ln"):
         "SSI",
         "SMPI",
         "Var(r)",
+        "Moran's I",
         "PSNR (дБ)",
         "SSIM",
     ]
 
     def sort_key(item):
+        status = item[1].get("judge1_status", "")
+        pass_order = 0 if status == "PASS" else 1
         val = item[1].get(ranking_key, 999999.0)
         if val is None or not isinstance(val, (int, float)):
-            return 999999.0
-        return val
+            val = 999999.0
+        return (pass_order, val)
 
     sorted_items = sorted(results_dict.items(), key=sort_key)
     rows = [headers]
@@ -65,15 +81,24 @@ def prepare_rows(results_dict: dict, ranking_key: str = "judge2_mse_ln"):
             round(float(m.get("ssi", 0.0)), 3),
             round(float(m.get("smpi", 0.0)), 3),
             round(float(min(m.get("ratio_var", 0.0), 999999.0)), 3),
+            round(float(m.get("moran_i", 0.0)), 4),
             round(float(m["psnr"]), 2) if m.get("psnr") is not None else "-",
             round(float(m["ssim"]), 3) if m.get("ssim") is not None else "-",
         ]
         rows.append(row)
     return rows
 
-def populate_sheet(ws, rows):
-    header_fill = PatternFill(start_color="1B365D", end_color="1B365D", fill_type="solid")
-    header_font = Font(name="Calibri", size=10, bold=True, color="FFFFFF")
+
+def prepare_rows(results_dict: dict, ranking_key: str = "judge2_mse_ln"):
+    """Использует канонический порядок и сохраняет исходную точность метрик."""
+    return prepare_benchmark_rows(results_dict)
+
+
+HEADER_FILL = PatternFill(start_color="CC0000", end_color="CC0000", fill_type="solid")
+HEADER_FONT = Font(name="Calibri", size=10, bold=True, color="FFFFFF")
+
+
+def populate_sheet(ws, rows, wrap_first_row=True):
     data_font = Font(name="Calibri", size=9)
     name_font = Font(name="Calibri", size=9, bold=True)
     align_center = Alignment(horizontal="center", vertical="center")
@@ -84,9 +109,9 @@ def populate_sheet(ws, rows):
         for c_idx, val in enumerate(row, 1):
             cell = ws.cell(row=r_idx, column=c_idx, value=val)
             if r_idx == 1:
-                cell.fill = header_fill
-                cell.font = header_font
-                cell.alignment = align_wrap
+                cell.fill = HEADER_FILL
+                cell.font = HEADER_FONT
+                cell.alignment = align_wrap if wrap_first_row else align_center
             else:
                 cell.font = name_font if c_idx == 1 else data_font
                 cell.alignment = align_left if c_idx == 1 else align_center
@@ -97,31 +122,82 @@ def populate_sheet(ws, rows):
         col_letter = get_column_letter(col[0].column)
         ws.column_dimensions[col_letter].width = max(max_len + 3, 10)
 
+
+def populate_methodology(ws, rows):
+    """Лист методики: 4 колонки, красная шапка, перенос текста, верхнее выравнивание."""
+    align_top_wrap = Alignment(horizontal="left", vertical="top", wrap_text=True)
+    for r_idx, row in enumerate(rows, 1):
+        for c_idx, val in enumerate(row, 1):
+            cell = ws.cell(row=r_idx, column=c_idx, value=val)
+            if r_idx == 1:
+                cell.fill = HEADER_FILL
+                cell.font = HEADER_FONT
+                cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+            else:
+                cell.font = Font(name="Calibri", size=9)
+                cell.alignment = align_top_wrap
+
+    ws.freeze_panes = "A2"
+    ws.column_dimensions["A"].width = 26
+    for letter in ("B", "C", "D"):
+        ws.column_dimensions[letter].width = 52
+
+
 def main():
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
     wb = openpyxl.Workbook()
-    wb.remove(wb.active)  # Удалить пустой начальный лист
+    wb.remove(wb.active)
 
-    with open("overall_average_eval_results.json", "r", encoding="utf-8") as f:
+    base_dir = os.path.dirname(os.path.abspath(__file__))
+
+    with open(os.path.join(base_dir, "overall_average_eval_results.json"), "r", encoding="utf-8") as f:
         overall_data = json.load(f)
-
-    with open("all_scenes_eval_results.json", "r", encoding="utf-8") as f:
+    with open(os.path.join(base_dir, "all_scenes_eval_results.json"), "r", encoding="utf-8") as f:
         all_scenes_data = json.load(f)
 
-    # 1. Главный лист
-    ws_main = wb.create_sheet("Сводный бенчмарк")
-    rows_main = prepare_rows(overall_data, "judge2_mse_ln")
-    populate_sheet(ws_main, rows_main)
+    # 1. Сводный лист
+    ws_main = wb.create_sheet("Сводный бенчмарк (8 полигонов)")
+    populate_sheet(ws_main, prepare_rows(overall_data, "judge2_mse_ln"))
 
-    # 2. Листы по сценам
+    # 2. Листы по сценам (названия в стиле "Холмы и агроландшафт — Беневенто (GT)")
     for sc_id, sc_title in SCENE_TITLES.items():
         if sc_id in all_scenes_data:
-            ws_sc = wb.create_sheet(sc_title[:31])  # макс 31 символ в названии листа Excel
-            rows_sc = prepare_rows(all_scenes_data[sc_id], "judge2_mse_ln")
-            populate_sheet(ws_sc, rows_sc)
+            ws_sc = wb.create_sheet(sc_title[:31])  # лимит Excel: 31 символ
+            populate_sheet(ws_sc, prepare_rows(all_scenes_data[sc_id], "judge2_mse_ln"))
 
-    out_path = r"D:\ПРОФ\ВУЗ\ВТСК\SAR\Таблица_оценки_методов_SAR.xlsx"
+    # 3. Лист методики (включая пояснение эталона GEE GT и суффикса "(GT)")
+    from metrics_methodology import get_methodology_rows
+    from google_sheets_sync import load_csv_rows
+
+    ws_meth = wb.create_sheet("Методика расчета метрик")
+    populate_methodology(ws_meth, get_methodology_rows())
+
+    # 4. Листы абляции (синхронно с Google Таблицей)
+    ablation_root = os.path.join(base_dir, "HTML Визуализация", "результаты_фильтрации", "ablation")
+    manifest_path = os.path.join(ablation_root, "latest_run.json")
+    if os.path.isfile(manifest_path):
+        with open(manifest_path, "r", encoding="utf-8") as mf:
+            manifest = json.load(mf)
+        if manifest.get("status") == "complete":
+            ab_dir = os.path.join(base_dir, manifest["output_dir"])
+            for title, fname in (
+                ("Абляция QY — сводка", "quegan_yu_summary.csv"),
+                ("Абляция QY — детали", "quegan_yu_detail.csv"),
+                ("Абляция MERLIN — сводка", "merlin_summary.csv"),
+                ("Абляция MERLIN — детали", "merlin_detail.csv"),
+            ):
+                csv_p = os.path.join(ab_dir, fname)
+                if os.path.isfile(csv_p):
+                    ws_ab = wb.create_sheet(title[:31])
+                    populate_sheet(ws_ab, load_csv_rows(csv_p))
+
+    out_path = os.path.join(base_dir, "Таблица_оценки_методов_SAR.xlsx")
     wb.save(out_path)
     print(f"Локальная таблица сохранена: {out_path}")
+    print(f"Листы: {[ws.title for ws in wb.worksheets]}")
+
 
 if __name__ == "__main__":
     main()

@@ -57,6 +57,10 @@ HTML_TEMPLATE = """<!DOCTYPE html>
             height: 100%;
             width: 100%;
         }
+        .leaflet-image-layer {
+            image-rendering: -webkit-optimize-contrast;
+            image-rendering: crisp-edges;
+        }
         h1 {
             font-size: 1.15rem;
             color: #ffffff;
@@ -497,12 +501,12 @@ HTML_TEMPLATE = """<!DOCTYPE html>
                 <div id="b-custom-wrap" style="display: none; flex-direction: column; gap: 8px; margin-top: 4px;">
                     <div style="font-size: 0.72rem; color: #8c9eff;">Рекомендуемые каскады (из 1884 тестов + НИР):</div>
                     <div class="preset-pill-bar">
-                        <button class="preset-pill" onclick="applyPreset(['FTV', 'RES'])">FTV → RES (Парето)</button>
-                        <button class="preset-pill" onclick="applyPreset(['RPCA', 'RES'])">RPCA → RES (НИР)</button>
-                        <button class="preset-pill" onclick="applyPreset(['FTV', 'MER'])">FTV → MERLIN CNN</button>
-                        <button class="preset-pill" onclick="applyPreset(['RPCA', 'BIL'])">RPCA → BIL</button>
-                        <button class="preset-pill" onclick="applyPreset(['BIL', 'FTV', 'BIL'])">BIL → FTV → BIL</button>
-                        <button class="preset-pill" onclick="applyPreset(['RST', 'RES'])">Restormer → ResNet</button>
+                        <button class="preset-pill" onclick="applyPreset(['JOINT_FTV', 'RESNET'])">FTV → RES (Парето)</button>
+                        <button class="preset-pill" onclick="applyPreset(['RPCA_IALM', 'RESNET'])">RPCA → RES (НИР)</button>
+                        <button class="preset-pill" onclick="applyPreset(['JOINT_FTV', 'MER_DENSE'])">FTV → MERLIN CNN</button>
+                        <button class="preset-pill" onclick="applyPreset(['RPCA_IALM', 'BILATERAL'])">RPCA → BIL</button>
+                        <button class="preset-pill" onclick="applyPreset(['BILATERAL', 'JOINT_FTV', 'BILATERAL'])">BIL → FTV → BIL</button>
+                        <button class="preset-pill" onclick="applyPreset(['RESTORMER', 'RESNET'])">Restormer → ResNet</button>
                     </div>
 
                     <div style="font-size: 0.72rem; color: #c5cae9; font-weight: 600;">Последовательность этапов (с настройкой kwargs):</div>
@@ -792,12 +796,12 @@ HTML_TEMPLATE = """<!DOCTYPE html>
                 kwargs: f.default_kwargs || {}
             }))
             : [
-                { id: "FTV", name: "Joint FTV-SARP (α=1.25, SARP)" },
-                { id: "RES", name: "ML: SAR-ResNet (Vitale et al.)" },
+                { id: "JOINT_FTV", name: "Joint FTV-SARP (α=1.25, SARP)" },
+                { id: "RESNET", name: "ML: SAR-ResNet (Vitale et al.)" },
                 { id: "MER_DENSE", name: "ML: MERLIN Dense-Dilated" },
-                { id: "RST_V2", name: "ML: SAR-Restormer V2" },
+                { id: "RESTORMER", name: "ML: SAR-Restormer V2" },
                 { id: "YOLO26_S", name: "2026: YOLO26-Small" },
-                { id: "GMAP", name: "Gamma MAP" },
+                { id: "GAMMA_MAP", name: "Gamma MAP" },
                 { id: "LEE", name: "Lee Filter" }
             ];
 
@@ -822,30 +826,45 @@ HTML_TEMPLATE = """<!DOCTYPE html>
                 case "FTV": return { alpha: 1.25, n_iter: 15, K: 11 };
                 case "RPCA": return { max_iter: 12, tol: 0.0005 };
                 case "RPCA_S": return { max_iter: 12, tol: 0.0005 };
-                case "RES": return { _model: true, arch: "SAR-ResNet (17 слоев)", features: 64, weights: "sar_resnet_vitale.pth", info: "Обучена на текстурах BSDS500 + Sentinel-1 50-looks GEE." };
+                case "RES": return { _model: true, arch: "SAR-ResNet (17 слоев)", features: 64, weights: "sar_resnet_vitale.pth", info: "Остаточная сеть (Vitale et al.). Supervised-обучение на синтетическом мультирельефе с гамма-спеклом." };
                 case "MER":
-                case "MER_DENSE": return { _model: true, arch: "MERLIN Dense-Dilated (Чемпион)", features: 36, dilation: "1,2,3,5,2,1", weights: "merlin_densedilated_cnn.pth", info: "Каноническая модель без потери разрешения. ENL: 67.90, Moran I: 0.769." };
-                case "MER_CBAM": return { _model: true, arch: "MERLIN Dual-Attention (CBAM)", features: 32, depth: 3, weights: "merlin_attnunet_cbam.pth", info: "U-Net с канальным и пространственным вниманием CBAM. ENL: 58.82, EPI: 0.911." };
-                case "MER_RES": return { _model: true, arch: "MERLIN Deep Res-U-Net", features: 40, depth: 4, weights: "merlin_resunet_deep.pth", info: "Глубокий Res-U-Net с дилатированными блоками. ENL: 50.32, EPI: 0.910." };
-                case "MER_BASE": return { _model: true, arch: "MERLIN U-Net Base (Dalsasso)", features: 32, depth: 3, weights: "merlin_unet_base.pth", info: "Классический U-Net с лог-вычитанием спекла. ENL: 11.36, EPI: 0.908." };
+                case "MER_DENSE": return { _model: true, arch: "MERLIN Dense-Dilated (Чемпион)", features: 36, dilation: "1,2,3,5,2,1", weights: "sar_merlin_cnn.pth", info: "Каноническая модель MERLIN без потери разрешения (плотные дилатированные блоки)." };
+                case "MER_CBAM": return { _model: true, arch: "MERLIN Dual-Attention (CBAM)", features: 32, depth: 3, weights: "merlin_attnunet_cbam.pth", info: "U-Net с канальным и пространственным вниманием CBAM." };
+                case "MER_RES": return { _model: true, arch: "MERLIN Deep Res-U-Net", features: 40, depth: 4, weights: "merlin_resunet_deep.pth", info: "Глубокий Res-U-Net с дилатированными блоками." };
+                case "MER_BASE": return { _model: true, arch: "MERLIN U-Net Base (Dalsasso)", features: 32, depth: 3, weights: "merlin_unet_base.pth", info: "Классический U-Net с лог-вычитанием спекла." };
                 case "MER_BLIND": return { _model: true, arch: "MERLIN Blind-Spot (Legacy)", features: 48, depth: 2, weights: "sar_merlin_blindspot.pth", info: "Исходная сеть со слепым пятном и Softplus." };
-                case "MER_GAMMAMLE": return { _model: true, arch: "MERLIN Gamma MLE", features: 36, depth: 6, weights: "sar_merlin_gammamle.pth", info: "Обучение по точному NLL гамма-распределения. EPI: 1.001, Moran I: 0.0609, PSNR: 43.17 дБ." };
-                case "MER_EXTREMEDEEP": return { _model: true, arch: "MERLIN Extreme-Deep 10L", features: 48, depth: 10, weights: "sar_merlin_extremedeep.pth", info: "1 140 000 параметров. 10 дилатированных блоков. PSNR: 42.96 дБ." };
+                case "MER_GAMMAMLE": return { _model: true, arch: "MERLIN Gamma MLE", features: 36, depth: 6, weights: "sar_merlin_gammamle.pth", info: "Многомасштабная дилатированная сеть (глубина 6)." };
+                case "MER_EXTREMEDEEP": return { _model: true, arch: "MERLIN Extreme-Deep 10L", features: 48, depth: 10, weights: "sar_merlin_extremedeep.pth", info: "10 дилатированных блоков, глубокий плотный каскад." };
                 case "YOLO26":
-                case "YOLO26_S": return { _model: true, arch: "YOLO26-Small (C3k2, DWConv, SiLU)", features: 32, blocks: 3, weights: "sar_yolo26_small.pth", info: "Архитектура YOLO26 для подавления спекла в лог-области. ENL: 79.30, Moran I: 0.1085, PSNR: 41.79 дБ." };
-                case "YOLO26_N": return { _model: true, arch: "YOLO26-Nano (Ультралегкая)", features: 16, blocks: 2, weights: "sar_yolo26_nano.pth", info: "7 601 параметр, 11 мс на тайл 256x256. Краевое исполнение. PSNR: 39.07 дБ." };
+                case "YOLO26_S": return { _model: true, arch: "YOLO26-Small (C3k2, DWConv, SiLU)", features: 32, blocks: 3, weights: "sar_yolo26_small.pth", info: "Архитектура YOLO26 для подавления спекла в лог-области." };
+                case "YOLO26_N": return { _model: true, arch: "YOLO26-Nano (Ультралегкая)", features: 16, blocks: 2, weights: "sar_yolo26_nano.pth", info: "Ультралегкая сеть для краевого исполнения." };
                 case "RST":
-                case "RST_V2": return { _model: true, arch: "SAR-Restormer V2 (Overhaul)", base_dim: 32, heads: 4, weights: "sar_restormer.pth", info: "Глобальный лог-резидуал, LayerNorm, MDTA. PSNR: 43.25 дБ, SSIM: 0.990, Var(r): 0.1075." };
+                case "RST_V2":
+                case "RESTORMER": return { _model: true, arch: "SAR-Restormer V2 (Overhaul)", base_dim: 32, heads: 4, weights: "sar_restormer_v2.pth", info: "Глобальный лог-резидуал, LayerNorm, MDTA-трансформер." };
                 default: return {};
             }
         }
 
+        // Карта совместимости легаси-кодов операций с каноническими ID реестра FilterRegistry
+        const OP_ALIAS_MAP = {
+            "BXC": "BOXCAR", "MED": "MEDIAN", "ENH_LEE": "ENHANCED_LEE", "KUA": "KUAN",
+            "FRO": "FROST", "ENH_FRO": "ENHANCED_FROST", "BIL": "BILATERAL",
+            "GMAP": "GAMMA_MAP", "FTV": "JOINT_FTV", "RES": "RESNET", "MER": "MER_DENSE",
+            "RST": "RESTORMER", "RST_V2": "RESTORMER", "RPCA": "RPCA_IALM", "RPCA_S": "RPCA_SPARSE",
+            "YOLO26": "YOLO26_S"
+        };
+
+        function canonicalOp(op) {
+            const up = String(op || "").toUpperCase();
+            return OP_ALIAS_MAP[up] || up;
+        }
+
         function normalizeStage(s) {
             if (typeof s === 'string') {
-                const op = s.toUpperCase();
+                const op = canonicalOp(s);
                 return { op, kwargs: getDefaultKwargs(op), openSettings: false };
             }
-            const op = (s.op || "FTV").toUpperCase();
+            const op = canonicalOp(s.op || "JOINT_FTV");
             return {
                 op,
                 kwargs: s.kwargs ? { ...s.kwargs } : getDefaultKwargs(op),
@@ -854,13 +873,13 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         }
 
         let customStages = [
-            normalizeStage("FTV"),
-            normalizeStage("RES")
+            normalizeStage("JOINT_FTV"),
+            normalizeStage("RESNET")
         ];
 
         let benchCustomStages = [
-            normalizeStage("FTV"),
-            normalizeStage("RES")
+            normalizeStage("JOINT_FTV"),
+            normalizeStage("RESNET")
         ];
 
         // Базовые картографические слои и сезонная оптическая синхронизация
@@ -894,8 +913,9 @@ HTML_TEMPLATE = """<!DOCTYPE html>
                 const isCur = (k === currentQuad);
                 const poly = L.rectangle(sc.bounds, {
                     color: isCur ? '#00e676' : '#3d5afe',
-                    weight: isCur ? 3 : 1.5,
-                    fillOpacity: isCur ? 0.12 : 0.05,
+                    weight: isCur ? 2 : 1,
+                    fill: false,
+                    fillOpacity: 0.0,
                     dashArray: isCur ? null : '4, 4'
                 }).addTo(map);
                 poly.bindTooltip(`<b>${sc.title}</b><br>Кликните для перехода к полигону`, { sticky: true });
@@ -985,7 +1005,8 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         function populatePipeSelects() {
             const q = DATA[currentQuad];
             const currentPipelines = (q.seasons && q.seasons[currentSeason]) ? q.seasons[currentSeason] : q.pipelines;
-            const pipeKeys = Object.keys(currentPipelines);
+            // Служебные ключи (например, маска _point_targets) не являются методами фильтрации
+            const pipeKeys = Object.keys(currentPipelines).filter(k => !k.startsWith('_'));
             const selectA = document.getElementById('pipe-a-select');
             const selectB = document.getElementById('pipe-b-select');
             
@@ -1081,6 +1102,38 @@ HTML_TEMPLATE = """<!DOCTYPE html>
                     </div>
                 `;
             }
+            if ('win' in kw) {
+                controlsHtml += `
+                    <div class="kwarg-row">
+                        <span class="kwarg-label">Размер окна win (нечётный):</span>
+                        <input type="number" step="2" min="1" max="8191" class="kwarg-input" style="width: 68px;" value="${kw.win}" onchange="updateStageKwarg(${idx}, 'win', parseInt(this.value), '${mode}')">
+                    </div>
+                `;
+            }
+            if ('temporal_count' in kw) {
+                controlsHtml += `
+                    <div class="kwarg-row">
+                        <span class="kwarg-label">Число дат (0 — все, кроме ссылки Судьи 2):</span>
+                        <input type="number" step="1" min="0" max="64" class="kwarg-input" style="width: 58px;" value="${kw.temporal_count}" onchange="updateStageKwarg(${idx}, 'temporal_count', parseInt(this.value), '${mode}')">
+                    </div>
+                `;
+            }
+            if ('patch_size' in kw) {
+                controlsHtml += `
+                    <div class="kwarg-row">
+                        <span class="kwarg-label">Размер тайла (px):</span>
+                        <input type="number" step="1" min="1" max="2048" class="kwarg-input" style="width: 68px;" value="${kw.patch_size}" onchange="updateStageKwarg(${idx}, 'patch_size', parseInt(this.value), '${mode}')">
+                    </div>
+                `;
+            }
+            if ('overlap' in kw) {
+                controlsHtml += `
+                    <div class="kwarg-row">
+                        <span class="kwarg-label">Перекрытие тайлов (px):</span>
+                        <input type="number" step="1" min="0" max="${Math.max(0, Number(kw.patch_size) - 1)}" class="kwarg-input" style="width: 68px;" value="${kw.overlap}" onchange="updateStageKwarg(${idx}, 'overlap', parseInt(this.value), '${mode}')">
+                    </div>
+                `;
+            }
             if ('looks' in kw) {
                 controlsHtml += `
                     <div class="kwarg-row">
@@ -1102,38 +1155,6 @@ HTML_TEMPLATE = """<!DOCTYPE html>
                     <div class="kwarg-row">
                         <span class="kwarg-label">Пространств. σ_s:</span>
                         <input type="number" step="0.5" min="0.5" max="10.0" class="kwarg-input" style="width: 52px;" value="${kw.sigma_s}" onchange="updateStageKwarg(${idx}, 'sigma_s', parseFloat(this.value), '${mode}')">
-            if ('win' in kw) {
-                controlsHtml += `
-                    <div class="kwarg-row">
-                        <span class="kwarg-label">Размер окна win (нечётный):</span>
-                        <input type="number" step="2" min="1" max="4095" class="kwarg-input" style="width: 68px;" value="${kw.win}" onchange="updateStageKwarg(${idx}, 'win', parseInt(this.value), '${mode}')">
-                    </div>
-                `;
-            }
-            if ('temporal_count' in kw) {
-                controlsHtml += `
-                    <div class="kwarg-row">
-                        <span class="kwarg-label">Число дат (0 — все, кроме ссылки Судьи 2):</span>
-                        <input type="number" step="1" min="0" max="64" class="kwarg-input" style="width: 58px;" value="${kw.temporal_count}" onchange="updateStageKwarg(${idx}, 'temporal_count', parseInt(this.value), '${mode}')">
-                    </div>
-                `;
-            }
-            if ('patch_size' in kw) {
-                controlsHtml += `
-                    <div class="kwarg-row">
-                        <span class="kwarg-label">Размер тайла (px):</span>
-                        <input type="number" step="1" min="1" max="768" class="kwarg-input" style="width: 68px;" value="${kw.patch_size}" onchange="updateStageKwarg(${idx}, 'patch_size', parseInt(this.value), '${mode}')">
-                    </div>
-                `;
-            }
-            if ('overlap' in kw) {
-                controlsHtml += `
-                    <div class="kwarg-row">
-                        <span class="kwarg-label">Перекрытие тайлов (px):</span>
-                        <input type="number" step="1" min="0" max="${Math.max(0, Number(kw.patch_size) - 1)}" class="kwarg-input" style="width: 68px;" value="${kw.overlap}" onchange="updateStageKwarg(${idx}, 'overlap', parseInt(this.value), '${mode}')">
-                    </div>
-                `;
-            }
                     </div>
                 `;
             }
@@ -1191,12 +1212,16 @@ HTML_TEMPLATE = """<!DOCTYPE html>
             const stage = stages[idx];
             if (!stage || !stage.kwargs || !Number.isFinite(Number(val))) return;
             let nextValue = Math.trunc(Number(val));
-            if (key === 'win') nextValue = Math.max(1, Math.min(4095, Math.round((nextValue - 1) / 2) * 2 + 1));
+            if (key === 'win') nextValue = Math.max(1, Math.min(8191, Math.round((nextValue - 1) / 2) * 2 + 1));
             if (key === 'temporal_count') nextValue = Math.max(0, Math.min(64, nextValue));
             if (key === 'patch_size') {
-                nextValue = Math.max(1, Math.min(768, nextValue));
+                nextValue = Math.max(1, Math.min(2048, nextValue));
                 stage.kwargs.overlap = Math.min(Number(stage.kwargs.overlap) || 0, nextValue - 1);
             }
+            if (key === 'overlap') nextValue = Math.max(0, Math.min(Number(stage.kwargs.patch_size) - 1, nextValue));
+            stage.kwargs[key] = nextValue;
+            if (mode === 'gis') renderCustomStages();
+            else renderBenchCustomStages();
         }
 
         function toggleCustomStageSettings(idx) {
@@ -1218,10 +1243,6 @@ HTML_TEMPLATE = """<!DOCTYPE html>
                 op,
                 kwargs: getDefaultKwargs(op),
                 openSettings: customStages[idx].openSettings
-            if (key === 'overlap') nextValue = Math.max(0, Math.min(Number(stage.kwargs.patch_size) - 1, nextValue));
-            stage.kwargs[key] = nextValue;
-            if (mode === 'gis') renderCustomStages();
-            else renderBenchCustomStages();
             };
             renderCustomStages();
         }
@@ -1383,7 +1404,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
                 updateLayers();
             } catch (err) {
                 console.warn("[SAR] Сервер localhost:8080 недоступен:", err);
-                const clientOnly = ["BXC", "MED", "LEE"];
+                const clientOnly = ["BXC", "MED", "LEE", "ENH_LEE", "KUA", "BIL"];
                 const requiresServer = customStages.some(s => {
                     const op = (typeof s === 'string' ? s : (s && s.op ? s.op : '')).toUpperCase();
                     return !clientOnly.includes(op);
@@ -1461,7 +1482,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
                 renderBenchImages();
             } catch (err) {
                 console.warn("[SAR] Сервер localhost:8080 недоступен:", err);
-                const clientOnly = ["BXC", "MED", "LEE"];
+                const clientOnly = ["BXC", "MED", "LEE", "ENH_LEE", "KUA", "BIL"];
                 const requiresServer = benchCustomStages.some(s => {
                     const op = (typeof s === 'string' ? s : (s && s.op ? s.op : '')).toUpperCase();
                     return !clientOnly.includes(op);
@@ -1743,16 +1764,16 @@ HTML_TEMPLATE = """<!DOCTYPE html>
                 let curG = new Float32Array(chG);
                 let curB = new Float32Array(chB);
                 for (const s of stages) {
-                    const op = (typeof s === 'string' ? s : (s && s.op ? s.op : '')).toUpperCase();
+                    const op = canonicalOp(typeof s === 'string' ? s : (s && s.op ? s.op : ''));
                     const kw = (typeof s === 'object' && s && s.kwargs) ? s.kwargs : {};
                     const w = parseInt(kw.w || 5, 10);
-                    if (op === "BXC") {
+                    if (op === "BOXCAR") {
                         curR = filterBoxcarJS(curR, W, H, w); curG = filterBoxcarJS(curG, W, H, w); curB = filterBoxcarJS(curB, W, H, w);
-                    } else if (op === "MED") {
+                    } else if (op === "MEDIAN") {
                         curR = filterMedianJS(curR, W, H, w); curG = filterMedianJS(curG, W, H, w); curB = filterMedianJS(curB, W, H, w);
-                    } else if (op === "LEE" || op === "ENH_LEE" || op === "KUA") {
+                    } else if (op === "LEE" || op === "ENHANCED_LEE" || op === "KUAN") {
                         curR = filterLeeJS(curR, W, H, w); curG = filterLeeJS(curG, W, H, w); curB = filterLeeJS(curB, W, H, w);
-                    } else if (op === "BIL") {
+                    } else if (op === "BILATERAL") {
                         curR = filterBilateralJS(curR, W, H, w, 2.0, 0.15);
                         curG = filterBilateralJS(curG, W, H, w, 2.0, 0.15);
                         curB = filterBilateralJS(curB, W, H, w, 2.0, 0.15);
@@ -1803,40 +1824,6 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         // =========================================================================
         // LAYER UPDATING & SYNCHRONIZATION
         // =========================================================================
-        function pipeKeyToStages(pKey) {
-            const map = {
-                "raw": ["RAW"],
-                "boxcar": ["BXC"],
-                "median": ["MED"],
-                "lee": ["LEE"],
-                "enh_lee": ["ENH_LEE"],
-                "kuan": ["KUA"],
-                "frost": ["FRO"],
-                "enh_frost": ["ENH_FRO"],
-                "bilateral": ["BIL"],
-                "gamma": ["GMAP"],
-                "ftv": ["FTV"],
-                "resnet": ["RES"],
-                "merlin": ["MER"],
-                "merlin_dense": ["MER_DENSE"],
-                "merlin_cbam": ["MER_CBAM"],
-                "merlin_res": ["MER_RES"],
-                "merlin_base": ["MER_BASE"],
-                "merlin_blind": ["MER_BLIND"],
-                "merlin_gammamle": ["MER_GAMMAMLE"],
-                "merlin_extremedeep": ["MER_EXTREMEDEEP"],
-                "restormer": ["RST_V2"],
-                "rst_v2": ["RST_V2"],
-                "yolo26_s": ["YOLO26_S"],
-                "yolo26_n": ["YOLO26_N"],
-                "ftv_resnet": ["FTV", "RES"],
-                "ftv_bilateral": ["FTV", "BIL"],
-                "bil_ftv_bil": ["BIL", "FTV", "BIL"],
-                "rpca": ["RPCA"],
-                "rpca_s": ["RPCA_S"]
-            };
-            return map[pKey] || ["RAW"];
-        }
 
         async function onSeasonChange(newSeason) {
             currentSeason = newSeason;
@@ -1999,7 +1986,8 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         function updateMetricsTable() {
             const q = DATA[currentQuad];
             const currentPipelines = (q.seasons && q.seasons[currentSeason]) ? q.seasons[currentSeason] : q.pipelines;
-            let pipeKeys = Object.keys(currentPipelines);
+            // Исключаем служебные ключи (маска точечных отражателей) из таблицы метрик
+            let pipeKeys = Object.keys(currentPipelines).filter(k => !k.startsWith('_'));
 
             const pipeA = currentPipelines[currentPipeA] || currentPipelines[pipeKeys[0]];
             const pipeB = currentPipelines[currentPipeB] || currentPipelines[pipeKeys[0]];
@@ -2151,8 +2139,9 @@ HTML_TEMPLATE = """<!DOCTYPE html>
                     const isCur = (k === currentQuad);
                     scenePolygons[k].setStyle({
                         color: isCur ? '#00e676' : '#3d5afe',
-                        weight: isCur ? 3 : 1.5,
-                        fillOpacity: isCur ? 0.12 : 0.05,
+                        weight: isCur ? 2 : 1,
+                        fill: false,
+                        fillOpacity: 0.0,
                         dashArray: isCur ? null : '4, 4'
                     });
                 }
@@ -2317,8 +2306,26 @@ HTML_TEMPLATE = """<!DOCTYPE html>
             tbody.innerHTML = rowsHtml;
         }
 
+        function getActiveBench() {
+            if (!DATA._benchmarks || DATA._benchmarks.length === 0) return null;
+            return DATA._benchmarks.find(item => item.id === currentBenchId) || DATA._benchmarks[0];
+        }
+
         function updateBenchView() {
-            const b = DATA._benchmarks.find(item => item.id === currentBenchId) || DATA._benchmarks[0];
+            const b = getActiveBench();
+            if (!b) {
+                const t = document.getElementById('bench-title-text');
+                if (t) t.innerText = 'Эталоны научных статей недоступны';
+                const d = document.getElementById('bench-paper-desc');
+                if (d) d.innerHTML = 'Каталог <code>данные/paper_results</code> с эталонными изображениями статей отсутствует — раздел бенчмарков не заполнен. Остальные разделы анализатора работают в полном объёме.';
+                const sel = document.getElementById('bench-select');
+                if (sel) sel.innerHTML = '';
+                const sA = document.getElementById('bench-pipe-a');
+                const sB = document.getElementById('bench-pipe-b');
+                if (sA) sA.innerHTML = '';
+                if (sB) sB.innerHTML = '';
+                return;
+            }
             document.getElementById('bench-title-text').innerText = b.title;
             document.getElementById('bench-paper-tag').innerText = b.paper_name || b.paper || '';
             const bDescEl = document.getElementById('bench-paper-desc');
@@ -2353,7 +2360,8 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         }
 
         function renderBenchImages() {
-            const b = DATA._benchmarks.find(item => item.id === currentBenchId) || DATA._benchmarks[0];
+            const b = getActiveBench();
+            if (!b || !b.pairs) return;
             const pairA = b.pairs[currentBenchPipeA];
 
             let imgBUrl = "";
@@ -2415,7 +2423,8 @@ HTML_TEMPLATE = """<!DOCTYPE html>
 
         document.getElementById('bench-select').addEventListener('change', (e) => {
             currentBenchId = e.target.value;
-            const b = DATA._benchmarks.find(item => item.id === currentBenchId);
+            const b = getActiveBench();
+            if (!b) return;
             const pairKeys = Object.keys(b.pairs);
             currentBenchPipeA = pairKeys[0];
             currentBenchPipeB = pairKeys.length > 1 ? pairKeys[1] : pairKeys[0];

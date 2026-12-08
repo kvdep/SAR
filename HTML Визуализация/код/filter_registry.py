@@ -21,6 +21,7 @@ import time
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 import matplotlib.cm as cm
+import matplotlib as mpl
 import numpy as np
 import scipy.ndimage as ndimage
 import scipy.special as special
@@ -375,7 +376,7 @@ def array_to_webp_base64(
         u8 = (norm * 255.0).astype(np.uint8)
         img = Image.fromarray(u8, mode="L")
     else:
-        cmap = cm.get_cmap(cmap_name)
+        cmap = mpl.colormaps[cmap_name] if hasattr(mpl, "colormaps") else cm.get_cmap(cmap_name)
         rgba = cmap(norm)
         u8 = (rgba * 255.0).astype(np.uint8)
         img = Image.fromarray(u8, mode="RGBA")
@@ -432,7 +433,7 @@ def array_to_png_base64(
         u8 = (norm * 255.0).astype(np.uint8)
         img = Image.fromarray(u8, mode="L")
     else:
-        cmap = cm.get_cmap(cmap_name)
+        cmap = mpl.colormaps[cmap_name] if hasattr(mpl, "colormaps") else cm.get_cmap(cmap_name)
         rgba = cmap(norm)
         u8 = (rgba * 255.0).astype(np.uint8)
         img = Image.fromarray(u8, mode="RGBA")
