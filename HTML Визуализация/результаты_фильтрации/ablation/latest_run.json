@@ -1,11 +1,17 @@
 {
-  "run_id": "20261207_025806",
+  "run_id": "20261208_165813",
   "status": "complete",
-  "git_commit": "19c5ea5",
+  "git_commit": "ac6728c",
   "device": "cuda (NVIDIA GeForce RTX 4070 Laptop GPU)",
-  "output_dir": "HTML Визуализация\\результаты_фильтрации\\ablation\\run_20261207_025806",
+  "output_dir": "HTML Визуализация\\результаты_фильтрации\\ablation\\run_20261208_165813",
   "judge2_reference_policy": "next_available_season_excluded_from_temporal_filter_input",
   "q_y_settings": {
+    "seasons": [
+      "winter",
+      "spring",
+      "summer",
+      "autumn"
+    ],
     "windows": [
       1,
       3,
@@ -23,7 +29,8 @@
       801,
       1023,
       2047,
-      4095
+      4095,
+      8191
     ],
     "temporal_counts": [
       1,
@@ -34,23 +41,20 @@
     ]
   },
   "merlin_settings": {
-    "micro_crop_patches": [
+    "fixed_crop_128_patches": [
       1,
       2,
       3,
       4,
       5,
       6,
-      7
-    ],
-    "small_crop_patches": [
+      7,
       8,
+      12,
       16,
       24,
       32,
-      48
-    ],
-    "full_scene_patches": [
+      48,
       64,
       96,
       128,
@@ -61,8 +65,54 @@
       768,
       1024
     ],
-    "overlap_patch_size": 256,
-    "overlaps": [
+    "full_scene_patches": [
+      16,
+      24,
+      32,
+      48,
+      64,
+      96,
+      128,
+      192,
+      256,
+      384,
+      512,
+      768,
+      1024,
+      1280
+    ],
+    "full_scene_prop_overlap_patches": [
+      64,
+      96,
+      128,
+      192,
+      256,
+      384,
+      512,
+      768,
+      1024,
+      1280
+    ],
+    "overlaps_p128": [
+      0,
+      1,
+      2,
+      4,
+      8,
+      16,
+      32,
+      48,
+      64,
+      80,
+      96,
+      104,
+      112,
+      120,
+      124,
+      126,
+      127
+    ],
+    "overlaps_p256": [
       0,
       1,
       2,
@@ -74,9 +124,10 @@
       64,
       96,
       128,
+      160,
       192,
       224,
-      230,
+      232,
       240,
       248,
       250,
@@ -84,10 +135,10 @@
       254,
       255
     ],
-    "micro_crop_px": 32,
-    "small_crop_px": 128,
-    "overlap_crop_px": 512,
-    "max_tiles_per_channel": 4096
+    "fixed_crop_128_px": 128,
+    "overlap128_crop_px": 200,
+    "overlap256_crop_px": 288,
+    "max_tiles_per_channel": 100000
   },
   "scene_ids": [
     "benevento",
@@ -99,24 +150,12 @@
     "desert",
     "mountain"
   ],
-  "qy_rows": 680,
-  "merlin_source_dir": "HTML Визуализация\\результаты_фильтрации\\ablation\\run_20261207_013501",
-  "merlin_source_provenance": [
-    {
-      "run_id": "20261207_013501",
-      "git_commit": "f689e9d"
-    }
-  ],
-  "merlin_micro_rows": 56,
-  "merlin_rows": 328,
+  "qy_rows": 2880,
+  "merlin_rows": 672,
   "merlin_provenance": [
     {
-      "run_id": "20261207_013501",
-      "git_commit": "f689e9d"
-    },
-    {
-      "run_id": "20261207_025806",
-      "git_commit": "19c5ea5"
+      "run_id": "20261208_165813",
+      "git_commit": "ac6728c"
     }
   ]
 }
