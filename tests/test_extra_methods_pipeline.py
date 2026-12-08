@@ -38,7 +38,9 @@ class ExtraMethodsPipelineTests(unittest.TestCase):
         self.assertEqual(len(rem), 29)
         self.assertTrue(extra.isdisjoint(rem))
         covered = extra | rem | {"raw", "quegan_yu", "mer_extremedeep"}
-        self.assertEqual(covered, set(FilterRegistry.list_all().keys()))
+        self.assertEqual(len(covered), 42)
+        new_literature = {"sd_nagao", "gli_rtde", "aitv_sar", "cf_nls_yj", "gr2r_gamma", "rpn_trigamma", "rabasar_dl"}
+        self.assertEqual(covered | new_literature, set(FilterRegistry.list_all().keys()))
         keys = [(fid, crop, tuple(sorted(kw.items()))) for fid, _, crop, kw in rem_configs]
         self.assertEqual(len(keys), len(set(keys)))
 

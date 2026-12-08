@@ -1396,6 +1396,89 @@ HTML_TEMPLATE = """<!DOCTYPE html>
                     </div>
                 `;
             }
+            if ('alpha_sig' in kw) {
+                controlsHtml += `
+                    <div class="kwarg-row">
+                        <span class="kwarg-label">Уровень значимости Шидака α_sig:</span>
+                        <input type="number" step="0.05" min="0.01" max="0.99" class="kwarg-input" style="width: 64px;" value="${kw.alpha_sig}" onchange="updateStageKwarg(${idx}, 'alpha_sig', parseFloat(this.value), '${mode}')">
+                    </div>
+                `;
+            }
+            if ('dist_type' in kw) {
+                controlsHtml += `
+                    <div class="kwarg-row">
+                        <span class="kwarg-label">Расхождение Гамма dist_type:</span>
+                        <select class="kwarg-input" onchange="updateStageKwarg(${idx}, 'dist_type', this.value, '${mode}')">
+                            <option value="hellinger" ${kw.dist_type === 'hellinger' ? 'selected' : ''}>Hellinger S_H</option>
+                            <option value="kl" ${kw.dist_type === 'kl' ? 'selected' : ''}>Kullback-Leibler S_KL</option>
+                        </select>
+                    </div>
+                `;
+            }
+            if ('gamma_damp' in kw) {
+                controlsHtml += `
+                    <div class="kwarg-row">
+                        <span class="kwarg-label">Затухание телеграфа γ:</span>
+                        <input type="number" step="0.5" min="0.0" max="20.0" class="kwarg-input" style="width: 64px;" value="${kw.gamma_damp}" onchange="updateStageKwarg(${idx}, 'gamma_damp', parseFloat(this.value), '${mode}')">
+                    </div>
+                `;
+            }
+            if ('nu' in kw) {
+                controlsHtml += `
+                    <div class="kwarg-row">
+                        <span class="kwarg-label">Степень индикатора яркости ν:</span>
+                        <input type="number" step="0.25" min="0.5" max="6.0" class="kwarg-input" style="width: 64px;" value="${kw.nu}" onchange="updateStageKwarg(${idx}, 'nu', parseFloat(this.value), '${mode}')">
+                    </div>
+                `;
+            }
+            if ('edge_k' in kw) {
+                controlsHtml += `
+                    <div class="kwarg-row">
+                        <span class="kwarg-label">Порог границ edge_k:</span>
+                        <input type="number" step="0.02" min="0.01" max="5.0" class="kwarg-input" style="width: 64px;" value="${kw.edge_k}" onchange="updateStageKwarg(${idx}, 'edge_k', parseFloat(this.value), '${mode}')">
+                    </div>
+                `;
+            }
+            if ('alpha_ai' in kw) {
+                controlsHtml += `
+                    <div class="kwarg-row">
+                        <span class="kwarg-label">Баланс L1-αL2 (alpha_ai):</span>
+                        <input type="number" step="0.05" min="0.0" max="0.99" class="kwarg-input" style="width: 64px;" value="${kw.alpha_ai}" onchange="updateStageKwarg(${idx}, 'alpha_ai', parseFloat(this.value), '${mode}')">
+                    </div>
+                `;
+            }
+            if ('k_sim' in kw) {
+                controlsHtml += `
+                    <div class="kwarg-row">
+                        <span class="kwarg-label">Похожих патчей k_sim:</span>
+                        <input type="number" step="2" min="2" max="48" class="kwarg-input" style="width: 58px;" value="${kw.k_sim}" onchange="updateStageKwarg(${idx}, 'k_sim', parseInt(this.value), '${mode}')">
+                    </div>
+                `;
+            }
+            if ('alpha_split' in kw) {
+                controlsHtml += `
+                    <div class="kwarg-row">
+                        <span class="kwarg-label">Beta-расщепление GR2R α:</span>
+                        <input type="number" step="0.05" min="0.0" max="0.45" class="kwarg-input" style="width: 64px;" value="${kw.alpha_split}" onchange="updateStageKwarg(${idx}, 'alpha_split', parseFloat(this.value), '${mode}')">
+                    </div>
+                `;
+            }
+            if ('mc_samples' in kw) {
+                controlsHtml += `
+                    <div class="kwarg-row">
+                        <span class="kwarg-label">Монте-Карло прогонов MC:</span>
+                        <input type="number" step="1" min="1" max="16" class="kwarg-input" style="width: 58px;" value="${kw.mc_samples}" onchange="updateStageKwarg(${idx}, 'mc_samples', parseInt(this.value), '${mode}')">
+                    </div>
+                `;
+            }
+            if ('blend_super' in kw) {
+                controlsHtml += `
+                    <div class="kwarg-row">
+                        <span class="kwarg-label">Сглаживание суперизображения:</span>
+                        <input type="number" step="0.05" min="0.0" max="1.0" class="kwarg-input" style="width: 64px;" value="${kw.blend_super}" onchange="updateStageKwarg(${idx}, 'blend_super', parseFloat(this.value), '${mode}')">
+                    </div>
+                `;
+            }
 
             return `
                 <div class="kwarg-drawer">
@@ -1408,8 +1491,15 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         function updateStageKwarg(idx, key, val, mode) {
             const stages = mode === 'gis' ? customStages : benchCustomStages;
             const stage = stages[idx];
-            if (!stage || !stage.kwargs || !Number.isFinite(Number(val))) return;
-            const intKeys = new Set(['w', 'window_size', 'win', 'temporal_count', 'patch_size', 'overlap', 'radius', 'patch_rad', 'd', 'K', 'n_admm', 'n_iter', 'max_iter']);
+            if (!stage || !stage.kwargs) return;
+            if (key === 'dist_type') {
+                stage.kwargs[key] = (String(val).toLowerCase() === 'kl') ? 'kl' : 'hellinger';
+                if (mode === 'gis') renderCustomStages();
+                else renderBenchCustomStages();
+                return;
+            }
+            if (!Number.isFinite(Number(val))) return;
+            const intKeys = new Set(['w', 'window_size', 'win', 'temporal_count', 'patch_size', 'overlap', 'radius', 'patch_rad', 'd', 'K', 'n_admm', 'n_iter', 'max_iter', 'k_sim', 'mc_samples']);
             let nextValue = intKeys.has(key) ? Math.trunc(Number(val)) : Number(val);
             if (key === 'win') nextValue = Math.max(1, Math.min(8191, Math.round((nextValue - 1) / 2) * 2 + 1));
             if (key === 'window_size') nextValue = Math.max(1, Math.min(51, Math.round((nextValue - 1) / 2) * 2 + 1));
@@ -1420,13 +1510,22 @@ HTML_TEMPLATE = """<!DOCTYPE html>
                 stage.kwargs.overlap = Math.min(Number(stage.kwargs.overlap) || 0, nextValue - 1);
             }
             if (key === 'overlap') nextValue = Math.max(0, Math.min(Number(stage.kwargs.patch_size) - 1, nextValue));
-            if (key === 'radius') nextValue = Math.max(1, Math.min(10, nextValue));
+            if (key === 'radius') nextValue = Math.max(1, Math.min(16, nextValue));
             if (key === 'patch_rad') nextValue = Math.max(0, Math.min(5, nextValue));
             if (key === 'K' || key === 'n_iter' || key === 'max_iter') nextValue = Math.max(1, Math.min(100, nextValue));
             if (key === 'n_admm') nextValue = Math.max(1, Math.min(50, nextValue));
+            if (key === 'k_sim') nextValue = Math.max(2, Math.min(48, nextValue));
+            if (key === 'mc_samples') nextValue = Math.max(1, Math.min(16, nextValue));
             if (key === 'looks') nextValue = Math.max(0.5, Math.min(64.0, nextValue));
             if (key === 'h_param') nextValue = Math.max(0.05, Math.min(50.0, nextValue));
             if (key === 'alpha') nextValue = Math.max(0.005, Math.min(10.0, nextValue));
+            if (key === 'alpha_sig') nextValue = Math.max(0.01, Math.min(0.99, nextValue));
+            if (key === 'alpha_ai') nextValue = Math.max(0.0, Math.min(0.99, nextValue));
+            if (key === 'alpha_split') nextValue = Math.max(0.0, Math.min(0.45, nextValue));
+            if (key === 'blend_super') nextValue = Math.max(0.0, Math.min(1.0, nextValue));
+            if (key === 'gamma_damp') nextValue = Math.max(0.0, Math.min(20.0, nextValue));
+            if (key === 'nu') nextValue = Math.max(0.5, Math.min(6.0, nextValue));
+            if (key === 'edge_k') nextValue = Math.max(0.01, Math.min(5.0, nextValue));
             if (key === 'lambda_tv') nextValue = Math.max(0.01, Math.min(20.0, nextValue));
             if (key === 'dt') nextValue = Math.max(0.005, Math.min(0.95, nextValue));
             if (key === 'sigma_color') nextValue = Math.max(0.01, Math.min(5.0, nextValue));

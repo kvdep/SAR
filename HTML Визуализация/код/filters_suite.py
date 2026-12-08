@@ -829,9 +829,11 @@ def filter_cascade_triplet(vv: np.ndarray, vh: np.ndarray, alpha: float = 1.25, 
 
 
 # -----------------------------------------------------------------------------
-# 9. ПОДКЛЮЧЕНИЕ НОВЫХ ПРЕДЛОЖЕННЫХ АЛГОРИТМОВ (2026-11-09)
+# 9. ПОДКЛЮЧЕНИЕ НОВЫХ ПРЕДЛОЖЕННЫХ АЛГОРИТМОВ (2026-11-09) И ИЗ КОРПУСА 315 СТАТЕЙ
 # -----------------------------------------------------------------------------
 try:
     from . import filters_proposed
+    from . import filters_literature_315
 except ImportError:
     import filters_proposed
+    import filters_literature_315

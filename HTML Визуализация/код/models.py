@@ -626,3 +626,143 @@ class SAR_Restormer_V2(nn.Module):
 
 SAR_Restormer = SAR_Restormer_V2
 SAR_ResNet_Study = SAR_ResNet
+
+
+class LayerNorm2d(nn.Module):
+    """Покадровая канальная нормализация LayerNorm для NAFNet (формат NCHW)."""
+    def __init__(self, channels: int, eps: float = 1e-6):
+        super().__init__()
+        self.weight = nn.Parameter(torch.ones(1, channels, 1, 1))
+        self.bias = nn.Parameter(torch.zeros(1, channels, 1, 1))
+        self.eps = eps
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        mu = x.mean(dim=1, keepdim=True)
+        var = (x - mu).pow(2).mean(dim=1, keepdim=True)
+        return self.weight * ((x - mu) / torch.sqrt(var + self.eps)) + self.bias
+
+
+class SimpleGate(nn.Module):
+    """Нелинейный затвор NAFNet без функций активации: разбиение по каналам и произведение."""
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        x1, x2 = x.chunk(2, dim=1)
+        return x1 * x2
+
+
+class NAFBlock(nn.Module):
+    """Блок NAFNet (Chen et al.): DWConv + SimpleGate + Simplified Channel Attention + FFN."""
+    def __init__(self, c: int, dw_expand: int = 2, ffn_expand: int = 2):
+        super().__init__()
+        dw_ch = c * dw_expand
+        self.norm1 = LayerNorm2d(c)
+        self.conv1 = nn.Conv2d(c, dw_ch, kernel_size=1)
+        self.conv2 = nn.Conv2d(dw_ch, dw_ch, kernel_size=3, padding=1, groups=dw_ch)
+        self.sg = SimpleGate()
+        self.sca = nn.Sequential(
+            nn.AdaptiveAvgPool2d(1),
+            nn.Conv2d(dw_ch // 2, dw_ch // 2, kernel_size=1),
+        )
+        self.conv3 = nn.Conv2d(dw_ch // 2, c, kernel_size=1)
+
+        ffn_ch = c * ffn_expand
+        self.norm2 = LayerNorm2d(c)
+        self.conv4 = nn.Conv2d(c, ffn_ch, kernel_size=1)
+        self.conv5 = nn.Conv2d(ffn_ch // 2, c, kernel_size=1)
+
+        self.beta = nn.Parameter(torch.zeros(1, c, 1, 1))
+        self.gamma = nn.Parameter(torch.zeros(1, c, 1, 1))
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        y = self.norm1(x)
+        y = self.conv1(y)
+        y = self.conv2(y)
+        y = self.sg(y)
+        y = y * self.sca(y)
+        y = self.conv3(y)
+        x = x + y * self.beta
+
+        z = self.norm2(x)
+        z = self.conv4(z)
+        z = self.sg(z)
+        z = self.conv5(z)
+        return x + z * self.gamma
+
+
+class SAR_NAFNet(nn.Module):
+    """Лёгкая U-Net архитектура NAFNet для самообучения GR2R-Gamma в линейной или лог-шкале."""
+    def __init__(self, in_channels: int = 1, width: int = 24):
+        super().__init__()
+        self.intro = nn.Conv2d(in_channels, width, kernel_size=3, padding=1)
+        self.enc1 = nn.Sequential(NAFBlock(width), NAFBlock(width))
+        self.down1 = nn.Conv2d(width, width * 2, kernel_size=2, stride=2)
+        self.enc2 = nn.Sequential(NAFBlock(width * 2), NAFBlock(width * 2))
+        self.down2 = nn.Conv2d(width * 2, width * 4, kernel_size=2, stride=2)
+        self.mid = nn.Sequential(NAFBlock(width * 4), NAFBlock(width * 4))
+        self.up2 = nn.ConvTranspose2d(width * 4, width * 2, kernel_size=2, stride=2)
+        self.dec2 = nn.Sequential(NAFBlock(width * 2), NAFBlock(width * 2))
+        self.up1 = nn.ConvTranspose2d(width * 2, width, kernel_size=2, stride=2)
+        self.dec1 = nn.Sequential(NAFBlock(width), NAFBlock(width))
+        self.ending = nn.Conv2d(width, in_channels, kernel_size=3, padding=1)
+
+    def forward(self, y: torch.Tensor) -> torch.Tensor:
+        h_in, w_in = y.shape[-2], y.shape[-1]
+        pad_h = (4 - h_in % 4) % 4
+        pad_w = (4 - w_in % 4) % 4
+        x = y
+        if pad_h > 0 or pad_w > 0:
+            mode = "reflect" if min(h_in, w_in) > 4 else "replicate"
+            x = F.pad(x, (0, pad_w, 0, pad_h), mode=mode)
+
+        f1 = self.enc1(self.intro(x))
+        f2 = self.enc2(self.down1(f1))
+        fm = self.mid(self.down2(f2))
+        d2 = self.dec2(self.up2(fm) + f2)
+        d1 = self.dec1(self.up1(d2) + f1)
+        out = x + self.ending(d1)
+        if pad_h > 0 or pad_w > 0:
+            out = out[:, :, :h_in, :w_in]
+        return torch.clamp(out, min=1e-6)
+
+
+class ConvNeXtBlock(nn.Module):
+    """Изотропный блок ConvNeXt: DWConv 7x7 -> LayerNorm2d -> 1x1x4c -> GELU -> 1x1xc."""
+    def __init__(self, dim: int = 96, layer_scale_init: float = 1e-4):
+        super().__init__()
+        self.dwconv = nn.Conv2d(dim, dim, kernel_size=7, padding=3, groups=dim)
+        self.norm = LayerNorm2d(dim)
+        self.pwconv1 = nn.Conv2d(dim, dim * 4, kernel_size=1)
+        self.act = nn.GELU()
+        self.pwconv2 = nn.Conv2d(dim * 4, dim, kernel_size=1)
+        self.gamma = nn.Parameter(layer_scale_init * torch.ones(1, dim, 1, 1))
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        y = self.dwconv(x)
+        y = self.norm(y)
+        y = self.pwconv1(y)
+        y = self.act(y)
+        y = self.pwconv2(y)
+        return x + self.gamma * y
+
+
+class SAR_RPN_ConvNeXt(nn.Module):
+    """Physics-Guided Residual Prediction Network (arxiv:2605.24716): предсказывает лог-остаток r = ln(y / x_hat)."""
+    def __init__(self, in_channels: int = 1, dim: int = 64, depth: int = 3):
+        super().__init__()
+        self.stem = nn.Conv2d(in_channels, dim, kernel_size=3, padding=1)
+        self.blocks = nn.ModuleList([ConvNeXtBlock(dim) for _ in range(depth)])
+        self.head = nn.Conv2d(dim, in_channels, kernel_size=3, padding=1)
+
+    def forward_residual(self, z_centered: torch.Tensor) -> torch.Tensor:
+        feat = self.stem(z_centered)
+        for blk in self.blocks:
+            feat = blk(feat)
+        return torch.clamp(self.head(feat), min=-4.0, max=4.0)
+
+    def forward(self, y: torch.Tensor) -> torch.Tensor:
+        y_pos = torch.clamp(y, min=1e-6)
+        z = torch.log(y_pos)
+        z_mean = z.mean(dim=(-2, -1), keepdim=True)
+        r = self.forward_residual(z - z_mean)
+        log_x = z - r
+        return torch.clamp(torch.exp(torch.clamp(log_x, min=-14.0, max=8.0)), min=1e-6)
+
