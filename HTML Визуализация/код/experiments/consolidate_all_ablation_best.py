@@ -179,10 +179,14 @@ def main() -> None:
         extra_manifest = json.load(f)
     with open(os.path.join(ablation_root, "latest_remaining_run.json"), encoding="utf-8") as f:
         rem_manifest = json.load(f)
+    lit_manifest_path = os.path.join(ablation_root, "latest_lit315_run.json")
+    lit_manifest = json.load(open(lit_manifest_path, encoding="utf-8")) if os.path.isfile(lit_manifest_path) else None
 
     for tag, m in (("latest_run", qy_mer_manifest), ("latest_extra_run", extra_manifest), ("latest_remaining_run", rem_manifest)):
         if m.get("status") != "complete":
             raise RuntimeError(f"{tag} имеет статус {m.get('status')} вместо complete")
+    if lit_manifest is not None and lit_manifest.get("status") != "complete":
+        raise RuntimeError(f"latest_lit315_run имеет статус {lit_manifest.get('status')} вместо complete")
 
     with open(os.path.join(PROJECT_DIR, "overall_average_eval_results.json"), encoding="utf-8") as f:
         overall = json.load(f)
@@ -207,6 +211,12 @@ def main() -> None:
         "ablation_remaining_29",
         registry,
     ))
+    if lit_manifest is not None:
+        records.update(_load_best_csv(
+            os.path.join(PROJECT_DIR, lit_manifest["output_dir"], "lit315_methods_best.csv"),
+            "ablation_lit315_7",
+            registry,
+        ))
 
     raw_ov = overall["raw"]
     records["raw"] = {

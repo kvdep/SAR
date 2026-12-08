@@ -205,7 +205,7 @@ def _apply_gli_rtde_1ch(
     nu = max(float(nu), 0.5)
     edge_k = max(float(edge_k), 1e-4)
 
-    scale = max(float(np.percentile(img_f, 99.0)), float(np.mean(img_f)), 1e-6)
+    scale = max(float(np.median(img_f)), float(np.mean(img_f)) * 0.5, 1e-6)
     with torch.inference_mode():
         u_curr = torch.from_numpy(img_f / scale).to(device).unsqueeze(0).unsqueeze(0)
         u_prev = u_curr.clone()
@@ -230,16 +230,16 @@ def _apply_gli_rtde_1ch(
             u_blur = F.conv2d(F.pad(u_curr, (2, 2, 0, 0), mode=pad_m), g_h)
             u_blur = F.conv2d(F.pad(u_blur, (0, 0, 2, 2), mode=pad_m), g_v)
             u_abs = torch.clamp(u_blur.abs(), min=1e-6)
-            m_xi = torch.clamp(u_abs.max(), min=1e-6)
+            m_xi = torch.clamp(2.0 * u_abs.mean(), min=0.5)
 
-            # Индикатор уровня серого + краевой детектор по регуляризованному градиенту
+            # Относительный краевой детектор |grad I_xi| / I_xi с индикатором яркости (масштабно-инвариантно)
             u_p = F.pad(u_blur, (1, 1, 1, 1), mode="replicate")
             gx_b = 0.5 * (u_p[:, :, 1:-1, 2:] - u_p[:, :, 1:-1, :-2])
             gy_b = 0.5 * (u_p[:, :, 2:, 1:-1] - u_p[:, :, :-2, 1:-1])
-            grad_sq = gx_b * gx_b + gy_b * gy_b
+            rel_grad_sq = (gx_b * gx_b + gy_b * gy_b) / (u_abs * u_abs + 1e-4)
 
             gli = (2.0 * (u_abs ** nu)) / ((m_xi ** nu) + (u_abs ** nu) + 1e-8)
-            diff_g = torch.clamp(gli / (1.0 + grad_sq / k2), min=0.0, max=1.0)
+            diff_g = torch.clamp(gli / (1.0 + rel_grad_sq / max(k2, 1e-4)), min=0.0, max=1.0)
 
             # Симметричная дивергенция div(g * grad I) с краевыми условиями Неймана
             uc_p = F.pad(u_curr, (1, 1, 1, 1), mode="replicate")
@@ -496,11 +496,12 @@ def _apply_cf_nls_yj_1ch(
         z_shift = float(z_log.median().item())
         y_tr = _yeo_johnson_fwd(z_log - z_shift, lam_yj)
 
-        # Оценка базового шума sigma_0 в YJ-области по диагональной разности Хаара (MAD)
+        # Оценка базового шума sigma_0 в YJ-области: сочетание MAD Хаара и теоретического Fisher-Tippett пола psi_1(L)
         hh = 0.5 * (y_tr[1:, 1:] - y_tr[1:, :-1] - y_tr[:-1, 1:] + y_tr[:-1, :-1])
-        sigma_0 = float(torch.median(hh.abs()).item() / 0.67449) if hh.numel() > 0 else math.sqrt(float(special.polygamma(1, looks)))
-        sigma_0 = max(sigma_0, 1e-4)
-        sigma_min = 0.2 * sigma_0
+        sigma_hh = float(torch.median(hh.abs()).item() / 0.67449) if hh.numel() > 0 else 0.0
+        sigma_ft = math.sqrt(float(special.polygamma(1, looks)))
+        sigma_0 = max(sigma_hh, 0.90 * sigma_ft, 1e-4)
+        sigma_min = 0.35 * sigma_0
         sigma0_sq = sigma_0 * sigma_0
 
         x_hat = y_tr.clone()
@@ -813,12 +814,13 @@ def _apply_rabasar_1ch(
 
     ratio_t = np.clip(img_f / np.maximum(super_img, 1e-8), 1e-3, 1e3).astype(np.float32)
 
-    # Используем обученную GR2R-NAFNet (или физический SD-Nagao при отсутствии весов) для очистки отношения tau_t
-    gr2r_model = _get_lit_model("gr2r_gamma")
-    if gr2r_model is not None:
-        ratio_denoised = _run_scale_equivariant_dl_tiled(gr2r_model, ratio_t, patch_size=256, overlap=32, alpha_split=0.0, mc_samples=1)
+    # Очищаем стационарное отношение tau_t через физически-самообучаемую RPN-Trigamma (или SD-Nagao с поправкой на T)
+    rpn_model = _get_lit_model("rpn_trigamma")
+    if rpn_model is not None:
+        ratio_denoised = _run_scale_equivariant_dl_tiled(rpn_model, ratio_t, patch_size=256, overlap=32, alpha_split=0.0, mc_samples=1)
     else:
-        ratio_denoised = _apply_sd_nagao_1ch(ratio_t, looks=4.4, alpha_sig=0.20, dist_type="hellinger", win=5)
+        looks_ratio = 4.4 * len(stack_used) / max(len(stack_used) - 1, 1)
+        ratio_denoised = _apply_sd_nagao_1ch(ratio_t, looks=looks_ratio, alpha_sig=0.20, dist_type="hellinger", win=5)
 
     out = super_img * np.maximum(ratio_denoised, 1e-4)
     return np.maximum(out, 1e-8).astype(np.float32)

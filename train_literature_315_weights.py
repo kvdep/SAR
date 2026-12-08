@@ -79,10 +79,10 @@ def load_real_grd_patches(num_patches: int = 1024, patch_size: int = 128, seed: 
     return np.stack(patches, axis=0)
 
 
-def train_gr2r_nafnet(patches: np.ndarray, epochs: int = 60, batch_size: int = 16, looks: float = 4.4) -> str:
+def train_gr2r_nafnet(patches: np.ndarray, epochs: int = 40, batch_size: int = 16, looks: float = 4.4) -> str:
     print(f"\n[GR2R-Gamma] Старт самообучения SAR_NAFNet (L={looks}, epochs={epochs}) на {device}...", flush=True)
     model = SAR_NAFNet(in_channels=1, width=24).to(device)
-    opt = optim.AdamW(model.parameters(), lr=3e-4, weight_decay=1e-4)
+    opt = optim.AdamW(model.parameters(), lr=2.5e-4, weight_decay=1e-4)
     sched = optim.lr_scheduler.CosineAnnealingLR(opt, T_max=epochs, eta_min=1e-5)
 
     n_samples = len(patches)
@@ -115,10 +115,14 @@ def train_gr2r_nafnet(patches: np.ndarray, epochs: int = 60, batch_size: int = 1
 
             opt.zero_grad(set_to_none=True)
             pred = model(y1_t)
-            # Относительная GR2R-MSE в робастной log-L1 + MSE линейной комбинации без смещения среднего
-            loss_mse = F.mse_loss(pred, y2_t)
-            loss_mean = F.l1_loss(pred.mean(dim=(-2, -1)), y2_t.mean(dim=(-2, -1)))
-            loss = loss_mse + 0.15 * loss_mean
+            # Несмещённый GR2R-NLL для Gamma (Prop. 3, arxiv:2412.04648) + точное условие радиометрической несмещённости E[y2/pred] = 1
+            pred_c = torch.clamp(pred, min=1e-4)
+            loss_nll = torch.mean(torch.log(pred_c) + y2_t / pred_c)
+            ratio_mean_err = torch.abs(torch.mean(y2_t / pred_c, dim=(-2, -1)) - 1.0).mean()
+            gx = torch.log(pred_c[:, :, :, 1:]) - torch.log(pred_c[:, :, :, :-1])
+            gy = torch.log(pred_c[:, :, 1:, :]) - torch.log(pred_c[:, :, :-1, :])
+            loss_tv = 0.08 * (torch.mean(torch.abs(gx)) + torch.mean(torch.abs(gy)))
+            loss = loss_nll + 0.5 * ratio_mean_err + loss_tv
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             opt.step()
@@ -127,7 +131,7 @@ def train_gr2r_nafnet(patches: np.ndarray, epochs: int = 60, batch_size: int = 1
             n_batches += 1
 
         sched.step()
-        if ep == 1 or ep % 15 == 0 or ep == epochs:
+        if ep == 1 or ep % 10 == 0 or ep == epochs:
             print(f"  [GR2R] Epoch {ep:2d}/{epochs} | loss={ep_loss / max(1, n_batches):.5f} | {time.perf_counter() - t0:.1f}s", flush=True)
 
     out_path = os.path.join(WEIGHTS_DIR, "sar_nafnet_gr2r.pth")
@@ -210,10 +214,12 @@ def train_rpn_trigamma(patches: np.ndarray, epochs: int = 60, batch_size: int = 
 
 
 def main() -> None:
+    only_gr2r = "--only-gr2r" in sys.argv
     patches = load_real_grd_patches(num_patches=1024, patch_size=128)
     print(f"Загружено {len(patches)} реальных S1 IW GRD патчей {patches.shape[1:]}.", flush=True)
-    train_gr2r_nafnet(patches, epochs=60, batch_size=16, looks=4.4)
-    train_rpn_trigamma(patches, epochs=60, batch_size=16, looks=4.4)
+    train_gr2r_nafnet(patches, epochs=40, batch_size=16, looks=4.4)
+    if not only_gr2r:
+        train_rpn_trigamma(patches, epochs=60, batch_size=16, looks=4.4)
 
 
 if __name__ == "__main__":

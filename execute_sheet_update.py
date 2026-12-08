@@ -110,10 +110,29 @@ def main() -> None:
                     tables[title] = load_csv_rows(csv_path)
                     print(f"CSV прочих абляций прочитан: {csv_path}")
 
+    lit_manifest_path = os.path.join(ablation_root, "latest_lit315_run.json")
+    lit_specs = (
+        ("Абляция 7 новых (315) — лучшие", "lit315_methods_best.csv"),
+        ("Абляция 7 новых (315) — сводка", "lit315_methods_summary.csv"),
+        ("Абляция 7 новых (315) — детали", "lit315_methods_detail.csv"),
+    )
+    if os.path.isfile(lit_manifest_path):
+        with open(lit_manifest_path, "r", encoding="utf-8") as handle:
+            lit_manifest = json.load(handle)
+        if lit_manifest.get("status") == "complete":
+            lit_dir = os.path.join(base_dir, lit_manifest["output_dir"])
+            for title, filename in lit_specs:
+                csv_path = os.path.join(lit_dir, filename)
+                if os.path.isfile(csv_path):
+                    tables[title] = load_csv_rows(csv_path)
+                    print(f"CSV абляции 315 прочитан: {csv_path}")
+
     all_best_csv = os.path.join(ablation_root, "all_42_methods_best.csv")
     if os.path.isfile(all_best_csv):
-        tables["Лучшие по всем 42 методам"] = load_csv_rows(all_best_csv)
-        print(f"Сводный CSV 42 лучших прочитан: {all_best_csv}")
+        rows_best = load_csv_rows(all_best_csv)
+        sheet_title = f"Лучшие по всем {max(len(rows_best) - 1, 42)} методам"
+        tables[sheet_title] = rows_best
+        print(f"Сводный CSV лучших ({max(len(rows_best) - 1, 0)}) прочитан: {all_best_csv}")
 
     verified = sync_google_sheets(tables)
     print(f"Готово: Google Sheets подтвердили чтением {len(verified)} листов.")

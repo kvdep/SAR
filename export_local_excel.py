@@ -225,10 +225,27 @@ def main():
                     ws_ab = wb.create_sheet(title[:31])
                     populate_sheet(ws_ab, load_csv_rows(csv_p))
 
+    lit_manifest_path = os.path.join(ablation_root, "latest_lit315_run.json")
+    if os.path.isfile(lit_manifest_path):
+        with open(lit_manifest_path, "r", encoding="utf-8") as mf:
+            lit_manifest = json.load(mf)
+        if lit_manifest.get("status") == "complete":
+            lit_dir = os.path.join(base_dir, lit_manifest["output_dir"])
+            for title, fname in (
+                ("Абляция 7 (315) — лучшие", "lit315_methods_best.csv"),
+                ("Абляция 7 (315) — сводка", "lit315_methods_summary.csv"),
+                ("Абляция 7 (315) — детали", "lit315_methods_detail.csv"),
+            ):
+                csv_p = os.path.join(lit_dir, fname)
+                if os.path.isfile(csv_p):
+                    ws_ab = wb.create_sheet(title[:31])
+                    populate_sheet(ws_ab, load_csv_rows(csv_p))
+
     all_best_csv = os.path.join(ablation_root, "all_42_methods_best.csv")
     if os.path.isfile(all_best_csv):
-        ws_best = wb.create_sheet("Лучшие по всем 42 методам"[:31])
-        populate_sheet(ws_best, load_csv_rows(all_best_csv))
+        best_rows_excel = load_csv_rows(all_best_csv)
+        ws_best = wb.create_sheet(f"Лучшие по всем {max(len(best_rows_excel) - 1, 42)} методам"[:31])
+        populate_sheet(ws_best, best_rows_excel)
 
     out_path = os.path.join(base_dir, "Таблица_оценки_методов_SAR.xlsx")
     wb.save(out_path)

@@ -452,7 +452,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
         <div class="mode-tab-bar">
             <button id="mode-tab-gis" class="tab-btn active" onclick="switchMode('gis')">🗺️ Карты S1</button>
             <button id="mode-tab-bench" class="tab-btn" onclick="switchMode('bench')">📚 Эталоны</button>
-            <button id="mode-tab-ablation" class="tab-btn" onclick="switchMode('ablation')">🏆 Абляция (42)</button>
+            <button id="mode-tab-ablation" class="tab-btn" onclick="switchMode('ablation')">🏆 Абляция (49)</button>
         </div>
 
         <!-- GIS MODE CONTROLS -->

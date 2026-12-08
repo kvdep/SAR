@@ -457,9 +457,10 @@ def main():
                     "temporal_stack_vv": cur_stack_vv,
                     "temporal_stack_vh": cur_stack_vh,
                 }
-                if p_id == "quegan_yu" and temporal_target_index is not None:
+                if p_id in ("quegan_yu", "rabasar_dl") and temporal_target_index is not None:
                     filter_kwargs["temporal_target_index"] = temporal_target_index
-                    filter_kwargs["temporal_positions"] = temporal_positions
+                    if p_id == "quegan_yu":
+                        filter_kwargs["temporal_positions"] = temporal_positions
                 out_vv, out_vh = spec.execute(vv_raw, vh_raw, **filter_kwargs)
                 t1_exec = time.perf_counter()
                 exec_time_ms = (t1_exec - t0_exec) * 1000.0

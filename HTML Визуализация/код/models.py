@@ -689,7 +689,7 @@ class NAFBlock(nn.Module):
 
 
 class SAR_NAFNet(nn.Module):
-    """Лёгкая U-Net архитектура NAFNet для самообучения GR2R-Gamma в линейной или лог-шкале."""
+    """Лёгкая U-Net архитектура NAFNet для самообучения GR2R-Gamma с положительным мультипликативным выходом."""
     def __init__(self, in_channels: int = 1, width: int = 24):
         super().__init__()
         self.intro = nn.Conv2d(in_channels, width, kernel_size=3, padding=1)
@@ -703,12 +703,17 @@ class SAR_NAFNet(nn.Module):
         self.up1 = nn.ConvTranspose2d(width * 2, width, kernel_size=2, stride=2)
         self.dec1 = nn.Sequential(NAFBlock(width), NAFBlock(width))
         self.ending = nn.Conv2d(width, in_channels, kernel_size=3, padding=1)
+        nn.init.zeros_(self.ending.weight)
+        nn.init.zeros_(self.ending.bias)
 
     def forward(self, y: torch.Tensor) -> torch.Tensor:
-        h_in, w_in = y.shape[-2], y.shape[-1]
+        y_pos = torch.clamp(y, min=1e-6)
+        log_y = torch.log(y_pos)
+        log_mean = log_y.mean(dim=(-2, -1), keepdim=True)
+        h_in, w_in = y_pos.shape[-2], y_pos.shape[-1]
         pad_h = (4 - h_in % 4) % 4
         pad_w = (4 - w_in % 4) % 4
-        x = y
+        x = log_y - log_mean
         if pad_h > 0 or pad_w > 0:
             mode = "reflect" if min(h_in, w_in) > 4 else "replicate"
             x = F.pad(x, (0, pad_w, 0, pad_h), mode=mode)
@@ -718,9 +723,10 @@ class SAR_NAFNet(nn.Module):
         fm = self.mid(self.down2(f2))
         d2 = self.dec2(self.up2(fm) + f2)
         d1 = self.dec1(self.up1(d2) + f1)
-        out = x + self.ending(d1)
+        log_res = torch.clamp(self.ending(d1), min=-2.5, max=2.5)
         if pad_h > 0 or pad_w > 0:
-            out = out[:, :, :h_in, :w_in]
+            log_res = log_res[:, :, :h_in, :w_in]
+        out = y_pos * torch.exp(-log_res)
         return torch.clamp(out, min=1e-6)
 
 
