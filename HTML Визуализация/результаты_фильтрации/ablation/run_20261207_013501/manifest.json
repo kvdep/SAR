@@ -1,0 +1,96 @@
+{
+  "run_id": "20261207_013501",
+  "status": "complete_qy_invalid_holdout_leakage",
+  "git_commit": "f689e9d",
+  "device": "cuda (NVIDIA GeForce RTX 4070 Laptop GPU)",
+  "output_dir": "HTML Визуализация\\результаты_фильтрации\\ablation\\run_20261207_013501",
+  "q_y_settings": {
+    "windows": [
+      1,
+      3,
+      5,
+      7,
+      9,
+      11,
+      15,
+      21,
+      31,
+      51,
+      101,
+      201,
+      401,
+      801,
+      1023,
+      2047,
+      4095
+    ],
+    "temporal_counts": [
+      1,
+      2,
+      3,
+      4,
+      0
+    ]
+  },
+  "merlin_settings": {
+    "small_crop_patches": [
+      8,
+      16,
+      24,
+      32,
+      48
+    ],
+    "full_scene_patches": [
+      64,
+      96,
+      128,
+      192,
+      256,
+      384,
+      512,
+      768,
+      1024
+    ],
+    "overlap_patch_size": 256,
+    "overlaps": [
+      0,
+      1,
+      2,
+      4,
+      8,
+      16,
+      32,
+      48,
+      64,
+      96,
+      128,
+      192,
+      224,
+      230,
+      240,
+      248,
+      250,
+      252,
+      254,
+      255
+    ],
+    "small_crop_px": 128,
+    "overlap_crop_px": 512,
+    "max_tiles_per_channel": 4096
+  },
+  "scene_ids": [
+    "benevento",
+    "rome",
+    "serre_poncon",
+    "forest",
+    "city",
+    "water",
+    "desert",
+    "mountain"
+  ],
+  "qy_rows": 680,
+  "merlin_rows": 272,
+  "qy_excluded_from_sheets": true,
+  "qy_exclusion_reason": "Judge 2 reference season was also present in the Quegan–Yu input stack.",
+  "merlin_rows_validated": 272
+}
