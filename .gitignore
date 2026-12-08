@@ -58,6 +58,7 @@ papers_300/texts/
 index.html
 data.js
 *.data.js
+data_part*.js
 sar_advanced_comparison.html
 sar_visualization.html
 extracted_script.js
