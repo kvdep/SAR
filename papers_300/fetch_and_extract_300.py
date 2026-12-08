@@ -1,15 +1,17 @@
 # -*- coding: utf-8 -*-
 """Загружает >= 300 научных PDF-статей по двум потокам:
-1. SAR despeckling / restoration / PolSAR / InSAR (arXiv, особенно 2016–2026 + базовые работы);
+1. SAR despeckling / restoration / PolSAR / InSAR (arXiv + OpenAlex OA, фокус 2016–2026 + базовые);
 2. Общее расшумление изображений/сигналов с переносимыми на SAR идеями
    (self-supervised N2N/N2V/Neighbor2Neighbor/Blind2Unblind, SURE, multiplicative/Gamma/Poisson,
    diffusion/flow-matching, WNNM/BM3D/VST/PnP, трансформеры/NAFNet/MambaIR, ultrasound speckle).
 
-Извлекает полный текст через pdftotext (Poppler) с резервом pypdf и строит corpus_manifest.json.
+Ограничивает темп запросов к arXiv (защита от 429) и использует OpenAlex OA как быстрый источник,
+проверяет %PDF + >=2 страницы + >=1500 символов через pdftotext (резерв pypdf) и строит corpus_manifest.json.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -32,38 +34,30 @@ if hasattr(sys.stdout, "reconfigure"):
 HERE = os.path.dirname(os.path.abspath(__file__))
 PDF_DIR = os.path.join(HERE, "pdfs")
 TEXT_DIR = os.path.join(HERE, "texts")
+CANDIDATES_PATH = os.path.join(HERE, "candidates_cache.json")
 MANIFEST_PATH = os.path.join(HERE, "corpus_manifest.json")
 os.makedirs(PDF_DIR, exist_ok=True)
 os.makedirs(TEXT_DIR, exist_ok=True)
 
-TARGET_SAR = 185
+TARGET_SAR = 190
 TARGET_GENERAL = 125
-TARGET_TOTAL = 310
+TARGET_TOTAL = 315
 
-SAR_QUERIES: List[Tuple[str, int, str]] = [
-    ('all:"SAR despeckling"', 120, "submittedDate"),
-    ('all:"SAR speckle reduction"', 100, "submittedDate"),
-    ('all:"synthetic aperture radar" AND (all:"despeckling" OR all:"speckle reduction")', 120, "submittedDate"),
-    ('all:"SAR denoising" OR all:"SAR restoration"', 100, "submittedDate"),
-    ('all:"PolSAR" AND (all:"despeckling" OR all:"speckle" OR all:"filtering")', 80, "submittedDate"),
-    ('all:"InSAR" AND (all:"phase denoising" OR all:"phase filtering" OR all:"phase restoration")', 80, "submittedDate"),
-    ('all:"Sentinel-1" AND (all:"speckle" OR all:"despeckling")', 80, "submittedDate"),
-    ('(all:"SAR" OR all:"radar") AND (all:"self-supervised" OR all:"blind-spot" OR all:"Noise2Void" OR all:"Noise2Noise") AND all:"speckle"', 60, "relevance"),
-    ('all:"SAR" AND (all:"diffusion" OR all:"transformer" OR all:"Mamba" OR all:"Swin") AND (all:"despeckling" OR all:"speckle" OR all:"denoising")', 80, "submittedDate"),
+# Крупные запросы к arXiv (меньше обращений к API -> нет 429)
+ARXIV_QUERIES: List[Tuple[str, int, str, str]] = [
+    ('sar_despeckling', 200, 'submittedDate', 'all:"SAR" AND (all:"despeckling" OR all:"speckle reduction" OR all:"speckle")'),
+    ('sar_despeckling', 150, 'submittedDate', '(all:"PolSAR" OR all:"InSAR" OR all:"Sentinel-1") AND (all:"despeckling" OR all:"speckle" OR all:"phase denoising")'),
+    ('general_denoising', 160, 'relevance', 'all:"image denoising" AND (all:"self-supervised" OR all:"Noise2Noise" OR all:"Noise2Void" OR all:"SURE" OR all:"NAFNet" OR all:"Restormer" OR all:"Mamba" OR all:"WNNM")'),
+    ('general_denoising', 140, 'relevance', '(all:"multiplicative noise" OR all:"ultrasound" OR all:"Poisson denoising" OR all:"gamma noise") AND (all:"despeckling" OR all:"speckle" OR all:"denoising")'),
 ]
 
-GENERAL_QUERIES: List[Tuple[str, int, str]] = [
-    ('ti:Noise2Noise OR ti:Noise2Void OR ti:Noise2Self OR ti:Neighbor2Neighbor OR ti:Blind2Unblind OR ti:Self2Self OR ti:Noise2Score', 50, "relevance"),
-    ('all:"self-supervised" AND all:"image denoising"', 80, "submittedDate"),
-    ('all:"image denoising" AND (all:"SURE" OR all:"Stein" OR all:"equivariant imaging")', 60, "relevance"),
-    ('ti:NAFNet OR ti:Restormer OR ti:SwinIR OR ti:Uformer OR ti:MambaIR OR ti:SCUNet OR ti:DnCNN OR ti:FFDNet', 40, "relevance"),
-    ('all:"multiplicative noise" AND (all:"denoising" OR all:"restoration" OR all:"removal" OR all:"speckle")', 80, "relevance"),
-    ('all:"ultrasound" AND (all:"speckle reduction" OR all:"despeckling")', 70, "submittedDate"),
-    ('all:"Poisson denoising" OR (all:"variance stabilizing" AND all:"denoising")', 60, "relevance"),
-    ('(all:"weighted nuclear norm" OR all:"WNNM" OR all:"BM3D" OR all:"non-local") AND all:"image denoising"', 70, "relevance"),
-    ('all:"image denoising" AND (all:"diffusion model" OR all:"flow matching" OR all:"plug-and-play")', 70, "submittedDate"),
-    ('all:"gamma noise" AND (all:"denoising" OR all:"restoration")', 50, "relevance"),
-    ('all:"denoising" AND (all:"wavelet" OR all:"shearlet" OR all:"curvelet" OR all:"Total Variation" OR all:"ADMM") AND all:"image"', 70, "relevance"),
+# OpenAlex OA запросы: покрывают как arXiv, так и рецензируемые журналы (IEEE/MDPI/Springer и др.) с прямой ссылкой на PDF
+OPENALEX_QUERIES: List[Tuple[str, int, str]] = [
+    ('sar_despeckling', 150, 'SAR image despeckling synthetic aperture radar'),
+    ('sar_despeckling', 100, 'PolSAR speckle filtering Sentinel-1 despeckling'),
+    ('sar_despeckling', 100, 'SAR despeckling deep learning diffusion transformer self-supervised'),
+    ('general_denoising', 100, 'self-supervised image denoising Noise2Noise Noise2Void Blind2Unblind'),
+    ('general_denoising', 100, 'multiplicative speckle noise removal ultrasound WNNM SURE diffusion denoising'),
 ]
 
 
@@ -74,26 +68,30 @@ def _ssl_context() -> ssl.SSLContext:
     return ssl.create_default_context()
 
 
-def _http_get(url: str, timeout: int = 35, retries: int = 3) -> bytes:
+def _http_get(url: str, timeout: int = 35, retries: int = 4) -> bytes:
     ctx = _ssl_context()
     last_err: Optional[Exception] = None
     for attempt in range(retries):
         try:
             req = urllib.request.Request(
                 url,
-                headers={"User-Agent": "SAR-Research-Agent/1.0 (mailto:research@local)"},
+                headers={"User-Agent": "SAR-Research-Agent/1.1 (mailto:research@local)"},
             )
             with urllib.request.urlopen(req, context=ctx, timeout=timeout) as resp:
                 return resp.read()
+        except urllib.error.HTTPError as exc:
+            last_err = exc
+            wait = 25.0 * (attempt + 1) if exc.code == 429 else 2.5 * (attempt + 1)
+            time.sleep(wait)
         except Exception as exc:
             last_err = exc
-            time.sleep(2.0 * (attempt + 1))
+            time.sleep(2.5 * (attempt + 1))
     raise RuntimeError(f"GET failed for {url}: {last_err}")
 
 
-def query_arxiv(query: str, max_results: int, sort_by: str, stream: str) -> List[Dict]:
+def query_arxiv(stream: str, max_results: int, sort_by: str, query: str) -> List[Dict]:
     entries: List[Dict] = []
-    batch = min(100, max_results)
+    batch = min(200, max_results)
     for start in range(0, max_results, batch):
         url = (
             "https://export.arxiv.org/api/query?"
@@ -102,9 +100,9 @@ def query_arxiv(query: str, max_results: int, sort_by: str, stream: str) -> List
             f"&sortBy={sort_by}&sortOrder=descending"
         )
         try:
-            xml_bytes = _http_get(url, timeout=35, retries=3)
+            xml_bytes = _http_get(url, timeout=45, retries=3)
         except Exception as err:
-            print(f"  [WARN] arXiv query error ({query}): {err}", flush=True)
+            print(f"  [WARN] arXiv query error ({stream}): {err}", flush=True)
             break
         root = ET.fromstring(xml_bytes)
         ns = {"atom": "http://www.w3.org/2005/Atom"}
@@ -127,8 +125,11 @@ def query_arxiv(query: str, max_results: int, sort_by: str, stream: str) -> List
                     break
             authors = [a.find("atom:name", ns).text for a in entry.findall("atom:author", ns) if a.find("atom:name", ns) is not None]
             entries.append({
+                "paper_id": f"arxiv_{base_id.replace('/', '_')}",
+                "source": "arxiv",
                 "arxiv_id": raw_id,
                 "base_id": base_id,
+                "doi": "",
                 "stream": stream,
                 "query": query,
                 "title": " ".join((title_node.text or "").split()),
@@ -137,9 +138,93 @@ def query_arxiv(query: str, max_results: int, sort_by: str, stream: str) -> List
                 "authors": authors[:8],
                 "pdf_url": pdf_url,
             })
-        time.sleep(3.1)
+        time.sleep(4.0)
         if len(page_items) < batch:
             break
+    return entries
+
+
+def _invert_abstract(inv: Optional[Dict]) -> str:
+    if not inv or not isinstance(inv, dict):
+        return ""
+    words: Dict[int, str] = {}
+    for w, positions in inv.items():
+        for p in positions:
+            words[p] = w
+    if not words:
+        return ""
+    return " ".join(words[k] for k in sorted(words))
+
+
+def query_openalex(stream: str, target_count: int, search_text: str) -> List[Dict]:
+    entries: List[Dict] = []
+    per_page = 100
+    max_pages = max(1, (target_count + per_page - 1) // per_page)
+    for page in range(1, max_pages + 1):
+        url = (
+            "https://api.openalex.org/works?"
+            f"search={urllib.parse.quote(search_text)}"
+            "&filter=open_access.is_oa:true,publication_year:2015-2026"
+            f"&per-page={per_page}&page={page}&sort=cited_by_count:desc"
+        )
+        try:
+            raw = _http_get(url, timeout=30, retries=3)
+            data = json.loads(raw.decode("utf-8", errors="replace"))
+        except Exception as err:
+            print(f"  [WARN] OpenAlex error ({search_text[:35]}): {err}", flush=True)
+            break
+        results = data.get("results") or []
+        if not results:
+            break
+        for w in results:
+            title = " ".join(((w.get("title") or "")).split())
+            if not title:
+                continue
+            pdf_url = None
+            arxiv_base = None
+            ids = w.get("ids") or {}
+            doi = (w.get("doi") or "").replace("https://doi.org/", "")
+            oa = w.get("best_oa_location") or {}
+            if oa.get("pdf_url"):
+                pdf_url = oa["pdf_url"]
+            for loc in (w.get("locations") or []):
+                lurl = loc.get("landing_page_url") or ""
+                purl = loc.get("pdf_url") or ""
+                if "arxiv.org/abs/" in lurl:
+                    arxiv_base = lurl.split("arxiv.org/abs/")[-1].split("v")[0].strip()
+                    if not pdf_url:
+                        pdf_url = f"https://arxiv.org/pdf/{arxiv_base}.pdf"
+                if not pdf_url and purl:
+                    pdf_url = purl
+            if not pdf_url:
+                continue
+            oa_id = (w.get("id") or "").split("/")[-1]
+            paper_id = (
+                f"arxiv_{arxiv_base.replace('/', '_')}"
+                if arxiv_base
+                else f"oa_{oa_id or hashlib.sha1(title.encode('utf-8')).hexdigest()[:10]}"
+            )
+            authors = []
+            for a in (w.get("authorships") or [])[:8]:
+                name = ((a.get("author") or {}).get("display_name") or "").strip()
+                if name:
+                    authors.append(name)
+            entries.append({
+                "paper_id": paper_id,
+                "source": "openalex",
+                "arxiv_id": arxiv_base or "",
+                "base_id": arxiv_base or paper_id,
+                "doi": doi,
+                "stream": stream,
+                "query": search_text,
+                "title": title,
+                "abstract": _invert_abstract(w.get("abstract_inverted_index")),
+                "published": str(w.get("publication_date") or w.get("publication_year") or ""),
+                "authors": authors,
+                "pdf_url": pdf_url,
+                "cited_by_count": w.get("cited_by_count", 0),
+            })
+        time.sleep(0.25)
     return entries
 
 
@@ -177,41 +262,66 @@ def extract_text_from_pdf(pdf_path: str, txt_path: str) -> Tuple[int, int]:
     return pages, len(text)
 
 
-def main() -> None:
-    print("=== Поиск метаданных arXiv для SAR и General Denoising ===", flush=True)
-    candidates: Dict[str, Dict] = {}
+def _norm_title(title: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "", title.lower())
 
-    for query, limit, sort_by in SAR_QUERIES:
-        items = query_arxiv(query, limit, sort_by, "sar_despeckling")
+
+def main() -> None:
+    print("=== Поиск метаданных: arXiv (крупные запросы) + OpenAlex OA ===", flush=True)
+    candidates: Dict[str, Dict] = {}
+    seen_titles = set()
+
+    if os.path.isfile(CANDIDATES_PATH):
+        try:
+            with open(CANDIDATES_PATH, encoding="utf-8") as f:
+                cached = json.load(f)
+            for c in cached:
+                candidates[c["paper_id"]] = c
+                seen_titles.add(_norm_title(c["title"]))
+            print(f"Загружено из кэша кандидатов: {len(candidates)}", flush=True)
+        except Exception:
+            pass
+
+    def _add_items(items: List[Dict], label: str) -> None:
         added = 0
         for item in items:
-            bid = item["base_id"]
-            if bid not in candidates:
-                candidates[bid] = item
-                added += 1
-        print(f"  [SAR] +{added} (total candidates={len(candidates)}): {query[:55]}", flush=True)
+            pid = item["paper_id"]
+            nt = _norm_title(item["title"])
+            if not nt or pid in candidates or nt in seen_titles:
+                continue
+            candidates[pid] = item
+            seen_titles.add(nt)
+            added += 1
+        print(f"  [{label}] +{added} (всего кандидатов={len(candidates)})", flush=True)
+
+    if len(candidates) < 420:
+        for stream, limit, sort_by, query in ARXIV_QUERIES:
+            items = query_arxiv(stream, limit, sort_by, query)
+            _add_items(items, f"arXiv:{stream}")
+        for stream, limit, search_text in OPENALEX_QUERIES:
+            items = query_openalex(stream, limit, search_text)
+            _add_items(items, f"OpenAlex:{stream}")
+        with open(CANDIDATES_PATH, "w", encoding="utf-8") as f:
+            json.dump(list(candidates.values()), f, ensure_ascii=False, indent=2)
 
     sar_candidates = [v for v in candidates.values() if v["stream"] == "sar_despeckling"]
-    for query, limit, sort_by in GENERAL_QUERIES:
-        items = query_arxiv(query, limit, sort_by, "general_denoising")
-        added = 0
-        for item in items:
-            bid = item["base_id"]
-            if bid not in candidates:
-                candidates[bid] = item
-                added += 1
-        print(f"  [GEN] +{added} (total candidates={len(candidates)}): {query[:55]}", flush=True)
-
     gen_candidates = [v for v in candidates.values() if v["stream"] == "general_denoising"]
-    # Приоритет: последние 10 лет (2016–2026) + ранние фундаментальные работы в выборке
-    sar_candidates.sort(key=lambda x: x["published"], reverse=True)
-    gen_candidates.sort(key=lambda x: x["published"], reverse=True)
+    # Сначала свежие / высокоцитируемые open-access (OpenAlex и свежий arXiv 2016–2026)
+    sar_candidates.sort(key=lambda x: (x.get("published", ""), x.get("cited_by_count", 0)), reverse=True)
+    gen_candidates.sort(key=lambda x: (x.get("cited_by_count", 0), x.get("published", "")), reverse=True)
     print(f"\nКандидаты: SAR={len(sar_candidates)}, General={len(gen_candidates)}", flush=True)
 
+    # Сначала формируем сбалансированную очередь: 2 SAR : 1 GEN, потом хвост
     ordered: List[Dict] = []
-    # Чередуем/отбираем нужное количество по обоим потокам
-    ordered.extend(sar_candidates[:TARGET_SAR + 60])
-    ordered.extend(gen_candidates[:TARGET_GENERAL + 60])
+    si, gi = 0, 0
+    while si < len(sar_candidates) or gi < len(gen_candidates):
+        for _ in range(2):
+            if si < len(sar_candidates):
+                ordered.append(sar_candidates[si])
+                si += 1
+        if gi < len(gen_candidates):
+            ordered.append(gen_candidates[gi])
+            gi += 1
 
     manifest: List[Dict] = []
     if os.path.isfile(MANIFEST_PATH):
@@ -220,35 +330,33 @@ def main() -> None:
                 manifest = json.load(f)
         except Exception:
             manifest = []
-    done_ids = {m["base_id"] for m in manifest if os.path.isfile(m.get("text_path", ""))}
-    sar_done = sum(1 for m in manifest if m["base_id"] in done_ids and m["stream"] == "sar_despeckling")
-    gen_done = sum(1 for m in manifest if m["base_id"] in done_ids and m["stream"] == "general_denoising")
-    print(f"Уже готово: SAR={sar_done}, General={gen_done}, Всего={len(done_ids)}", flush=True)
+    done_ids = {m["paper_id"] for m in manifest if os.path.isfile(m.get("text_path", ""))}
+    sar_done = sum(1 for m in manifest if m["paper_id"] in done_ids and m["stream"] == "sar_despeckling")
+    gen_done = sum(1 for m in manifest if m["paper_id"] in done_ids and m["stream"] == "general_denoising")
+    print(f"Уже скачано: SAR={sar_done}, General={gen_done}, Всего={len(done_ids)}", flush=True)
 
     for item in ordered:
-        total_done = sar_done + gen_done
-        if total_done >= TARGET_TOTAL:
+        if sar_done + gen_done >= TARGET_TOTAL:
             break
         if item["stream"] == "sar_despeckling" and sar_done >= TARGET_SAR and gen_done < TARGET_GENERAL:
             continue
         if item["stream"] == "general_denoising" and gen_done >= TARGET_GENERAL and sar_done < TARGET_SAR:
             continue
 
-        bid = item["base_id"]
-        if bid in done_ids:
+        pid = item["paper_id"]
+        if pid in done_ids:
             continue
-        safe_id = bid.replace("/", "_")
-        pdf_path = os.path.join(PDF_DIR, f"{safe_id}.pdf")
-        txt_path = os.path.join(TEXT_DIR, f"{safe_id}.txt")
+        pdf_path = os.path.join(PDF_DIR, f"{pid}.pdf")
+        txt_path = os.path.join(TEXT_DIR, f"{pid}.txt")
 
         try:
-            if not os.path.isfile(pdf_path) or os.path.getsize(pdf_path) < 10000:
+            if not os.path.isfile(pdf_path) or os.path.getsize(pdf_path) < 12000:
                 pdf_bytes = _http_get(item["pdf_url"], timeout=45, retries=3)
-                if not pdf_bytes.startswith(b"%PDF"):
+                if not pdf_bytes[:1024].lstrip().startswith(b"%PDF"):
                     raise ValueError("Not a valid PDF header")
                 with open(pdf_path, "wb") as handle:
                     handle.write(pdf_bytes)
-                time.sleep(0.6)
+                time.sleep(0.35)
 
             pages, chars = extract_text_from_pdf(pdf_path, txt_path)
             rec = {
@@ -259,22 +367,22 @@ def main() -> None:
                 "chars": chars,
             }
             manifest.append(rec)
-            done_ids.add(bid)
+            done_ids.add(pid)
             if item["stream"] == "sar_despeckling":
                 sar_done += 1
             else:
                 gen_done += 1
 
-            if len(done_ids) % 10 == 0:
+            if len(done_ids) % 10 == 0 or len(done_ids) <= 3:
                 with open(MANIFEST_PATH, "w", encoding="utf-8") as f:
                     json.dump(manifest, f, ensure_ascii=False, indent=2)
                 print(
                     f"[PROGRESS] Скачано и извлечено: {len(done_ids)}/{TARGET_TOTAL} "
-                    f"(SAR={sar_done}, GEN={gen_done}) | last={safe_id} ({pages}p, {chars}ch)",
+                    f"(SAR={sar_done}, GEN={gen_done}) | last={pid} ({pages}p, {chars}ch)",
                     flush=True,
                 )
         except Exception as err:
-            print(f"  [SKIP] {safe_id}: {err}", flush=True)
+            print(f"  [SKIP] {pid}: {err}", flush=True)
             if os.path.isfile(pdf_path):
                 try:
                     os.remove(pdf_path)
