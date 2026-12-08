@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Сквозная оценка всех 32 фильтров SAR на всех 8 географических полигонах
+"""Сквозная оценка всех фильтров SAR на всех 8 географических полигонах
 (Беневенто, Рим, Сер-Понсон, Лес, Город, Вода, Пустыня, Эльбрус)
 с использованием Системы Трех Судей и классических метрик.
 """
@@ -108,12 +108,14 @@ def evaluate_scene(scene_id: str):
         m["name"] = spec.name
         m["category"] = spec.category
         scene_results[fid] = m
+        print(f"    [{len(scene_results)}/{len(all_filters)}] {fid}: {speed_sec:.3f}с, статус={m['judge1_status']}", flush=True)
 
     return scene_results
 
 def main():
     scenes = list(SCENES_REGISTRY.keys())
-    print(f"Запуск оценки всех 32 фильтров на {len(scenes)} сценах: {scenes}")
+    all_filters = FilterRegistry.list_all()
+    print(f"Запуск оценки всех {len(all_filters)} фильтров на {len(scenes)} сценах: {scenes}")
     all_scenes_data = {}
     
     t_start_all = time.time()
@@ -151,8 +153,16 @@ def main():
         morans = [all_scenes_data[s][fid]["moran_i"] for s in scenes if fid in all_scenes_data[s]]
         
         # Ground Truth метрики (по 3 сценам с GT: benevento, rome, serre_poncon)
-        psnrs = [all_scenes_data[s][fid]["psnr"] for s in ["benevento", "rome", "serre_poncon"] if fid in all_scenes_data[s] and "psnr" in all_scenes_data[s][fid]]
-        ssims = [all_scenes_data[s][fid]["ssim"] for s in ["benevento", "rome", "serre_poncon"] if fid in all_scenes_data[s] and "ssim" in all_scenes_data[s][fid]]
+        psnrs = [
+            all_scenes_data[s][fid]["psnr"]
+            for s in ["benevento", "rome", "serre_poncon"]
+            if fid in all_scenes_data[s] and all_scenes_data[s][fid].get("psnr") is not None
+        ]
+        ssims = [
+            all_scenes_data[s][fid]["ssim"]
+            for s in ["benevento", "rome", "serre_poncon"]
+            if fid in all_scenes_data[s] and all_scenes_data[s][fid].get("ssim") is not None
+        ]
 
         # Определяем итоговый вердикт Судьи 1 (наиболее частый статус или статус по Беневенто)
         statuses = [all_scenes_data[s][fid]["judge1_status"] for s in scenes if fid in all_scenes_data[s]]

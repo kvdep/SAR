@@ -512,14 +512,13 @@ def _run_dl_tiled(
     x_points = _dl_tile_starts(padded_w, patch_size, overlap)
 
     coords = [(y, x) for y in y_points for x in x_points]
+    pixel_budget = 512 * 512
+    tile_pixels = patch_size * patch_size
     if patch_size >= 512:
         effective_batch = 1
-    elif patch_size >= 256:
-        effective_batch = max(1, min(int(batch_size), 8))
-    elif patch_size >= 64:
-        effective_batch = max(1, min(int(batch_size), 32))
     else:
-        effective_batch = max(1, int(batch_size) * 4)
+        desired_batch = max(1, int(batch_size) * (4 if patch_size < 64 else 1))
+        effective_batch = max(1, min(desired_batch, max(1, pixel_budget // tile_pixels)))
 
     accum = np.zeros((padded_h, padded_w), dtype=np.float32)
     weight = np.zeros((padded_h, padded_w), dtype=np.float32)
@@ -528,7 +527,7 @@ def _run_dl_tiled(
 
     use_gpu = (device.type == "cuda") and any(p.is_cuda for p in model.parameters())
     target_device = next((p.device for p in model.parameters()), torch.device("cpu"))
-    use_amp = use_gpu and (patch_size >= 512)
+    use_amp = use_gpu and (patch_size >= 64)
 
     with torch.inference_mode():
         for start in range(0, len(coords), effective_batch):
