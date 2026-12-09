@@ -225,7 +225,7 @@ def execute_pipeline(
     else:
         positions = []
 
-    for s in stages:
+    for stage_idx, s in enumerate(stages):
         if isinstance(s, dict):
             op = str(s.get("op", "")).strip().lower()
             kw = s.get("kwargs", {})
@@ -239,26 +239,40 @@ def execute_pipeline(
             if stack_vv is None:
                 curr_vv, curr_vh = spec.execute(curr_vv, curr_vh, **kw)
             else:
-                next_vv: List[np.ndarray] = []
-                next_vh: List[np.ndarray] = []
-                for idx in range(len(stack_vv)):
-                    source_vv = curr_vv if idx == temporal_target_index else stack_vv[idx]
-                    source_vh = curr_vh if idx == temporal_target_index else stack_vh[idx]
+                # Обновляем все остальные даты стека только если после текущей стадии идёт ещё один временной оператор;
+                # иначе экономим (M-1)-кратный пересчёт неиспользуемых дат на GPU/CPU.
+                later_needs_temporal = pipeline_requires_temporal_stack(stages[stage_idx + 1 :])
+                if not later_needs_temporal:
                     stage_kwargs = {
                         **kw,
                         "temporal_stack_vv": stack_vv,
                         "temporal_stack_vh": stack_vh,
-                        "temporal_target_index": idx,
+                        "temporal_target_index": temporal_target_index,
                     }
-                    if filter_key == "quegan_yu":
+                    if filter_key in ("quegan_yu", "rabasar_dl"):
                         stage_kwargs["temporal_positions"] = positions
-                    out_vv, out_vh = spec.execute(source_vv, source_vh, **stage_kwargs)
-                    next_vv.append(out_vv)
-                    next_vh.append(out_vh)
-                stack_vv = np.stack(next_vv)
-                stack_vh = np.stack(next_vh)
-                curr_vv = stack_vv[temporal_target_index]
-                curr_vh = stack_vh[temporal_target_index]
+                    curr_vv, curr_vh = spec.execute(curr_vv, curr_vh, **stage_kwargs)
+                else:
+                    next_vv: List[np.ndarray] = []
+                    next_vh: List[np.ndarray] = []
+                    for idx in range(len(stack_vv)):
+                        source_vv = curr_vv if idx == temporal_target_index else stack_vv[idx]
+                        source_vh = curr_vh if idx == temporal_target_index else stack_vh[idx]
+                        stage_kwargs = {
+                            **kw,
+                            "temporal_stack_vv": stack_vv,
+                            "temporal_stack_vh": stack_vh,
+                            "temporal_target_index": idx,
+                        }
+                        if filter_key in ("quegan_yu", "rabasar_dl"):
+                            stage_kwargs["temporal_positions"] = positions
+                        out_vv, out_vh = spec.execute(source_vv, source_vh, **stage_kwargs)
+                        next_vv.append(out_vv)
+                        next_vh.append(out_vh)
+                    stack_vv = np.stack(next_vv)
+                    stack_vh = np.stack(next_vh)
+                    curr_vv = stack_vv[temporal_target_index]
+                    curr_vh = stack_vh[temporal_target_index]
         else:
             print(f"[СЕРВЕР ПРЕДУПРЕЖДЕНИЕ] Неизвестный оператор '{op}', пропуск этапа.")
 
@@ -378,6 +392,8 @@ class SARRequestHandler(SimpleHTTPRequestHandler):
                         gt_lin=(vv_gt if season == "spring" else None),
                         looks=4.4,
                         ref2_lin=ref2_vv,
+                        raw_vh=vh_in,
+                        filt_vh=filt_vh,
                     )
                     date_str = f"Полигон: {sc.title} | Срез: {season}"
 

@@ -195,6 +195,8 @@ def _scene_cache_fingerprint(scene: Any) -> str:
         os.path.join(os.path.dirname(__file__), "filter_registry.py"),
         os.path.join(os.path.dirname(__file__), "filters_suite.py"),
         os.path.join(os.path.dirname(__file__), "filters_proposed.py"),
+        os.path.join(os.path.dirname(__file__), "filters_literature_315.py"),
+        os.path.join(os.path.dirname(__file__), "models.py"),
         os.path.join(os.path.dirname(__file__), "html_template.py"),
         os.path.join(os.path.dirname(__file__), "temporal_holdout.py"),
     )
@@ -214,8 +216,8 @@ def _scene_cache_fingerprint(scene: Any) -> str:
                 weight_files.append({"name": filename, "size": stat.st_size, "mtime_ns": stat.st_mtime_ns})
 
     payload = {
-        "cache_version": 3,
-        "metric_version": 3,
+        "cache_version": 4,
+        "metric_version": 4,
         "filters": FilterRegistry.get_metadata(),
         "source_files": source_files,
         "code_sha256": code_hashes,
@@ -479,10 +481,10 @@ def main():
                     "temporal_stack_vv": cur_stack_vv,
                     "temporal_stack_vh": cur_stack_vh,
                 }
-                if p_id in ("quegan_yu", "rabasar_dl") and temporal_target_index is not None:
+                if temporal_target_index is not None:
                     filter_kwargs["temporal_target_index"] = temporal_target_index
-                    if p_id == "quegan_yu":
-                        filter_kwargs["temporal_positions"] = temporal_positions
+                if p_id in ("quegan_yu", "rabasar_dl"):
+                    filter_kwargs["temporal_positions"] = temporal_positions
                 out_vv, out_vh = spec.execute(vv_raw, vh_raw, **filter_kwargs)
                 t1_exec = time.perf_counter()
                 exec_time_ms = (t1_exec - t0_exec) * 1000.0
@@ -493,11 +495,21 @@ def main():
                 res_ratio = vv_raw / np.maximum(out_vv, 1e-8) if p_id != "raw" else np.ones_like(vv_raw)
                 res_db = 10.0 * np.log10(np.maximum(res_ratio, 1e-6)) if p_id != "raw" else np.zeros_like(vv_raw)
 
+                ref2_vh = None
+                if reference_season is not None and f"{reference_season}_vh" in s_data:
+                    ref2_vh_arr = s_data[f"{reference_season}_vh"]
+                    if ref2_vh_arr.shape != (H_curr, W_curr):
+                        ref2_vh_arr = np.array(Image.fromarray(ref2_vh_arr).resize((W_curr, H_curr), Image.Resampling.BILINEAR))
+                    ref2_vh = ref2_vh_arr
+
                 m = compute_metrics(
                     vv_raw, out_vv,
                     gt_lin=(vv_gt if (t_key == "spring" and has_gt) else None),
                     looks=4.4,
-                    ref2_lin=ref2_vv
+                    ref2_lin=ref2_vv,
+                    raw_vh=vh_raw,
+                    filt_vh=out_vh,
+                    ref2_vh=ref2_vh,
                 )
                 m["time_ms"] = round(exec_time_ms, 2)
 

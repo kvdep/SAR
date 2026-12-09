@@ -12,15 +12,20 @@ from google_sheets_sync import load_csv_rows, sync_google_sheets
 
 
 SCENE_TITLES = {
-    "benevento": "Холмы и агроландшафт — Беневенто (GT)",
-    "rome": "Плотная застройка — Рим (GT)",
-    "serre_poncon": "Водохранилище и Альпы — Сер-Понсон (GT)",
+    "benevento": "Холмы и агроландшафт — Беневенто",
+    "rome": "Плотная застройка — Рим",
+    "serre_poncon": "Водохранилище и Альпы — Сер-Понсон",
     "forest": "Бореальный лес — Тверская область",
     "city": "Мегаполис и река — Москва СЗАО",
     "water": "Морская акватория — Черное море",
     "desert": "Полупустыня — Астраханская область",
     "mountain": "Высокогорный рельеф — Эльбрус",
 }
+LEGACY_GT_SHEET_TITLES = (
+    "Холмы и агроландшафт — Беневенто (GT)",
+    "Плотная застройка — Рим (GT)",
+    "Водохранилище и Альпы — Сер-Понсон (GT)",
+)
 
 
 def prepare_rows(results_dict: Dict[str, Dict[str, Any]], ranking_key: str = "judge2_mse_ln"):
@@ -134,7 +139,7 @@ def main() -> None:
         tables[sheet_title] = rows_best
         print(f"Сводный CSV лучших ({max(len(rows_best) - 1, 0)}) прочитан: {all_best_csv}")
 
-    verified = sync_google_sheets(tables)
+    verified = sync_google_sheets(tables, remove_titles=LEGACY_GT_SHEET_TITLES)
     print(f"Готово: Google Sheets подтвердили чтением {len(verified)} листов.")
 
 

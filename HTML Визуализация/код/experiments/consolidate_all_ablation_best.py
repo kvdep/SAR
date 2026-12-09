@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import csv
 import json
+import math
 import os
 import sys
 from typing import Any, Dict, List, Mapping, Sequence, Tuple
@@ -21,7 +22,7 @@ if CODE_DIR not in sys.path:
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
-from filter_registry import FilterRegistry
+from filter_registry import FilterRegistry, aggregate_judge1_summary
 import filters_proposed
 import filters_suite
 from run_extra_methods_ablation import _params_str
@@ -30,17 +31,44 @@ from run_filter_ablation import _atomic_write_csv, _atomic_write_json
 
 CONSOLIDATED_FIELDS = (
     "filter_id", "filter_name", "category", "source_ablation",
-    "default_kwargs_json", "default_status", "default_rmse_pct", "default_mse_ln",
-    "default_enl", "default_epi", "default_d_rho", "default_bias_db",
-    "best_kwargs_json", "best_status", "best_pass_count", "best_rmse_pct",
-    "best_mse_ln", "best_enl", "best_epi", "best_d_rho", "best_bias_db",
+    "default_kwargs_json", "default_status", "default_judge1_score", "default_vh_judge1_score",
+    "default_rmse_pct", "default_mse_ln", "default_enl", "default_epi", "default_d_rho", "default_bias_db",
+    "best_kwargs_json", "best_status", "best_pass_count", "best_judge1_score", "best_vh_judge1_score",
+    "best_rmse_pct", "best_mse_ln", "best_enl", "best_epi", "best_d_rho", "best_bias_db",
     "delta_rmse_pct", "delta_enl", "improvement_note",
 )
 
 
-def _modal_status(status_counts_json: str) -> str:
+def _modal_status(status_counts_json: str, row: Mapping[str, Any] | None = None, prefix: str = "") -> str:
+    """Агрегирует дискретный статус без произвольного разрешения ничьей.
+
+    Если в агрегированной строке уже присутствует `judge1_status` (например `'MIXED'`),
+    используем его напрямую; иначе разворачиваем счётчики `judge1_status_counts` и
+    прогоняем через `aggregate_judge1_summary`, чтобы при равных максимумах возвращался `'MIXED'`.
+    """
+    if row is not None and prefix and row.get(f"{prefix}status"):
+        return str(row[f"{prefix}status"])
+    if row is not None and not prefix and row.get("judge1_status"):
+        return str(row["judge1_status"])
     counts = json.loads(status_counts_json)
-    return max(counts.items(), key=lambda kv: (kv[1], kv[0]))[0]
+    expanded = [str(k) for k, v in counts.items() for _ in range(int(v))]
+    return str(aggregate_judge1_summary(expanded)["judge1_status"])
+
+
+def _safe_float(val: Any, default: float | None = None) -> float | None:
+    if val is None or val == "":
+        return default
+    out = float(val)
+    return out if math.isfinite(out) else default
+
+
+def _row_score(row: Mapping[str, Any], key: str = "judge1_score_mean") -> float:
+    v = _safe_float(row.get(key))
+    if v is not None:
+        return v
+    if key == "judge1_score_mean":
+        return float(row["judge1_pass_count"]) / max(1, int(row.get("completed_runs") or 8))
+    return 0.0
 
 
 def _pick_qy_best(qy_summary_path: str, reg_defaults: Mapping[str, Any]) -> Dict[str, Any]:
@@ -57,18 +85,24 @@ def _pick_qy_best(qy_summary_path: str, reg_defaults: Mapping[str, Any]) -> Dict
     )
     candidates = [r for r in rows if int(r["win"]) > 1 and int(r["temporal_count_used"]) > 1]
 
-    def sort_key(r: Mapping[str, Any]) -> Tuple[int, int, float]:
+    def sort_key(r: Mapping[str, Any]) -> Tuple[int, float, int, float]:
         pass_cnt = int(r["judge1_pass_count"])
-        return (0 if pass_cnt > 0 else 1, -pass_cnt, float(r["judge2_rmse_pct_mean"]))
+        score = _row_score(r, "judge1_score_mean")
+        counts = json.loads(str(r["judge1_status_counts"]))
+        explode_cnt = int(counts.get("RATIO_EXPLODE", 0))
+        return (1 if explode_cnt > 0 else 0, -round(score, 6), -pass_cnt, float(r["judge2_rmse_pct_mean"]))
 
     best = min(candidates, key=sort_key)
     def_rmse, best_rmse = float(default_row["judge2_rmse_pct_mean"]), float(best["judge2_rmse_pct_mean"])
     def_enl, best_enl = float(default_row["enl_mean"]), float(best["enl_mean"])
+    def_score, best_score = _row_score(default_row), _row_score(best)
     return {
         "filter_id": "quegan_yu",
         "source_ablation": "ablation_qy",
         "default_kwargs_json": _params_str(_kw(default_row)),
-        "default_status": _modal_status(default_row["judge1_status_counts"]),
+        "default_status": _modal_status(default_row["judge1_status_counts"], default_row),
+        "default_judge1_score": def_score,
+        "default_vh_judge1_score": _row_score(default_row, "vh_judge1_score_mean"),
         "default_rmse_pct": def_rmse,
         "default_mse_ln": float(default_row["judge2_mse_ln_mean"]),
         "default_enl": def_enl,
@@ -76,8 +110,10 @@ def _pick_qy_best(qy_summary_path: str, reg_defaults: Mapping[str, Any]) -> Dict
         "default_d_rho": float(default_row["judge1_d_rho_mean"]),
         "default_bias_db": float(default_row["judge1_bias_db_mean"]),
         "best_kwargs_json": _params_str(_kw(best)),
-        "best_status": _modal_status(best["judge1_status_counts"]),
+        "best_status": _modal_status(best["judge1_status_counts"], best),
         "best_pass_count": int(best["judge1_pass_count"]),
+        "best_judge1_score": best_score,
+        "best_vh_judge1_score": _row_score(best, "vh_judge1_score_mean"),
         "best_rmse_pct": best_rmse,
         "best_mse_ln": float(best["judge2_mse_ln_mean"]),
         "best_enl": best_enl,
@@ -87,6 +123,7 @@ def _pick_qy_best(qy_summary_path: str, reg_defaults: Mapping[str, Any]) -> Dict
         "delta_rmse_pct": best_rmse - def_rmse,
         "delta_enl": best_enl - def_enl,
         "improvement_note": (
+            f"Score {def_score:.3f}->{best_score:.3f}; "
             f"PASS {default_row['judge1_pass_count']}->{best['judge1_pass_count']}/8; "
             f"RMSE {best_rmse - def_rmse:+.2f}%"
         ),
@@ -106,18 +143,24 @@ def _pick_merlin_best(merlin_summary_path: str, reg_defaults: Mapping[str, Any])
         and int(r["overlap_requested"]) == int(reg_defaults.get("overlap", 32))
     )
 
-    def sort_key(r: Mapping[str, Any]) -> Tuple[int, int, float, float]:
+    def sort_key(r: Mapping[str, Any]) -> Tuple[int, float, int, float, float]:
         pass_cnt = int(r["judge1_pass_count"])
-        return (0 if pass_cnt > 0 else 1, -pass_cnt, float(r["judge2_rmse_pct_mean"]), float(r["elapsed_seconds_mean"]))
+        score = _row_score(r, "judge1_score_mean")
+        counts = json.loads(str(r["judge1_status_counts"]))
+        explode_cnt = int(counts.get("RATIO_EXPLODE", 0))
+        return (1 if explode_cnt > 0 else 0, -round(score, 6), -pass_cnt, float(r["judge2_rmse_pct_mean"]), float(r["elapsed_seconds_mean"]))
 
     best = min(rows, key=sort_key)
     def_rmse, best_rmse = float(default_row["judge2_rmse_pct_mean"]), float(best["judge2_rmse_pct_mean"])
     def_enl, best_enl = float(default_row["enl_mean"]), float(best["enl_mean"])
+    def_score, best_score = _row_score(default_row), _row_score(best)
     return {
         "filter_id": "mer_extremedeep",
         "source_ablation": "ablation_merlin",
         "default_kwargs_json": _params_str(_kw(default_row)),
-        "default_status": _modal_status(default_row["judge1_status_counts"]),
+        "default_status": _modal_status(default_row["judge1_status_counts"], default_row),
+        "default_judge1_score": def_score,
+        "default_vh_judge1_score": _row_score(default_row, "vh_judge1_score_mean"),
         "default_rmse_pct": def_rmse,
         "default_mse_ln": float(default_row["judge2_mse_ln_mean"]),
         "default_enl": def_enl,
@@ -125,8 +168,10 @@ def _pick_merlin_best(merlin_summary_path: str, reg_defaults: Mapping[str, Any])
         "default_d_rho": float(default_row["judge1_d_rho_mean"]),
         "default_bias_db": float(default_row["judge1_bias_db_mean"]),
         "best_kwargs_json": _params_str(_kw(best)),
-        "best_status": _modal_status(best["judge1_status_counts"]),
+        "best_status": _modal_status(best["judge1_status_counts"], best),
         "best_pass_count": int(best["judge1_pass_count"]),
+        "best_judge1_score": best_score,
+        "best_vh_judge1_score": _row_score(best, "vh_judge1_score_mean"),
         "best_rmse_pct": best_rmse,
         "best_mse_ln": float(best["judge2_mse_ln_mean"]),
         "best_enl": best_enl,
@@ -135,7 +180,7 @@ def _pick_merlin_best(merlin_summary_path: str, reg_defaults: Mapping[str, Any])
         "best_bias_db": float(best["judge1_bias_db_mean"]),
         "delta_rmse_pct": best_rmse - def_rmse,
         "delta_enl": best_enl - def_enl,
-        "improvement_note": f"RMSE {best_rmse - def_rmse:+.2f}%; ENL {best_enl - def_enl:+.2f}",
+        "improvement_note": f"Score {def_score:.3f}->{best_score:.3f}; RMSE {best_rmse - def_rmse:+.2f}%; ENL {best_enl - def_enl:+.2f}",
     }
 
 
@@ -144,11 +189,19 @@ def _load_best_csv(best_csv_path: str, source_tag: str, registry: Mapping[str, A
     with open(best_csv_path, encoding="utf-8-sig") as f:
         for r in csv.DictReader(f):
             fid = r["filter_id"]
+            def_score = _safe_float(r.get("default_judge1_score"))
+            best_score = _safe_float(r.get("best_judge1_score"))
+            if best_score is None:
+                best_score = float(r["best_pass_count"]) / 8.0
+            if def_score is None:
+                def_score = 1.0 if r.get("default_status") == "PASS" else 0.0
             out[fid] = {
                 "filter_id": fid,
                 "source_ablation": source_tag,
                 "default_kwargs_json": _params_str(registry[fid].default_kwargs),
                 "default_status": r["default_status"],
+                "default_judge1_score": def_score,
+                "default_vh_judge1_score": _safe_float(r.get("default_vh_judge1_score"), 0.0),
                 "default_rmse_pct": float(r["default_rmse_pct"]),
                 "default_mse_ln": float(r["default_mse_ln"]),
                 "default_enl": float(r["default_enl"]),
@@ -158,6 +211,8 @@ def _load_best_csv(best_csv_path: str, source_tag: str, registry: Mapping[str, A
                 "best_kwargs_json": r["best_params_json"],
                 "best_status": r["best_status"],
                 "best_pass_count": int(r["best_pass_count"]),
+                "best_judge1_score": best_score,
+                "best_vh_judge1_score": _safe_float(r.get("best_vh_judge1_score"), 0.0),
                 "best_rmse_pct": float(r["best_rmse_pct"]),
                 "best_mse_ln": float(r["best_mse_ln"]),
                 "best_enl": float(r["best_enl"]),
@@ -219,11 +274,16 @@ def main() -> None:
         ))
 
     raw_ov = overall["raw"]
+    raw_score = _safe_float(raw_ov.get("judge1_score"), 1.0 if raw_ov.get("judge1_status") == "PASS" else 0.0)
+    raw_vh_score = _safe_float(raw_ov.get("vh_judge1_score"), 0.0)
+    raw_pass_cnt = int(raw_ov.get("judge1_pass_count") or (8 if raw_ov.get("judge1_status") == "PASS" else 0))
     records["raw"] = {
         "filter_id": "raw",
         "source_ablation": "baseline_raw",
         "default_kwargs_json": "{}",
         "default_status": raw_ov["judge1_status"],
+        "default_judge1_score": raw_score,
+        "default_vh_judge1_score": raw_vh_score,
         "default_rmse_pct": float(raw_ov["judge2_rmse_pct"]),
         "default_mse_ln": float(raw_ov["judge2_mse_ln"]),
         "default_enl": float(raw_ov["enl"]),
@@ -232,7 +292,9 @@ def main() -> None:
         "default_bias_db": float(raw_ov["judge1_bias_db"]),
         "best_kwargs_json": "{}",
         "best_status": raw_ov["judge1_status"],
-        "best_pass_count": 0,
+        "best_pass_count": raw_pass_cnt,
+        "best_judge1_score": raw_score,
+        "best_vh_judge1_score": raw_vh_score,
         "best_rmse_pct": float(raw_ov["judge2_rmse_pct"]),
         "best_mse_ln": float(raw_ov["judge2_mse_ln"]),
         "best_enl": float(raw_ov["enl"]),
@@ -256,9 +318,9 @@ def main() -> None:
         final_rows.append(rec)
 
     final_rows.sort(key=lambda r: (
-        0 if r["best_pass_count"] > 0 else 1,
-        -int(r["best_pass_count"]),
         0 if r["best_status"] != "RATIO_EXPLODE" else 1,
+        -round(float(r.get("best_judge1_score") or 0.0), 6),
+        -int(r["best_pass_count"]),
         float(r["best_rmse_pct"]),
         r["filter_id"],
     ))

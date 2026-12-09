@@ -54,6 +54,7 @@ from run_filter_ablation import (
     _atomic_write_json,
     _crop_center,
     _git_commit,
+    _load_ref2_vh,
     _load_season_data,
     _metric_values,
     _run_id,
@@ -213,7 +214,7 @@ def _write_summaries(output_dir: str, run_id: str, commit: str, device_name: str
     fields = (
         "run_id", "git_commit", "device", "filter_id", "filter_name", "category", "scope",
         "is_default", "params_json", "crop_px",
-        "scene_count", "completed_runs", "skipped_runs", "judge1_pass_count", "judge1_pass_rate", "judge1_status_counts",
+        "scene_count", "completed_runs", "skipped_runs", "judge1_status", "judge1_pass_count", "judge1_pass_rate", "judge1_status_counts",
     ) + tuple(f"{metric}_{stat}" for metric in SUMMARY_METRICS for stat in ("mean", "median", "std"))
     _atomic_write_csv(os.path.join(output_dir, "remaining_methods_summary.csv"), groups, fields)
     best_rows = _build_best_rows(run_id, commit, groups)
@@ -256,24 +257,32 @@ def main() -> None:
     detail_path = os.path.join(output_dir, "remaining_methods_detail.csv")
     try:
         for sc_idx, scene_id in enumerate(SCENE_IDS, 1):
-            _, vv, vh, gt, ref2, _, stack_vv, stack_vh, *_ = _load_season_data(scene_id, "spring")
+            (scene_obj, vv, vh, gt, ref2, _, stack_vv, stack_vh,
+             target_index, reference_season, temporal_positions) = _load_season_data(scene_id, "spring")
+            ref2_vh = _load_ref2_vh(scene_obj, reference_season, vv.shape)
             for filter_id, scope, crop_px, kw in configs:
                 spec = FilterRegistry.get(filter_id)
                 in_vv = _crop_center(vv, crop_px) if crop_px else vv
                 in_vh = _crop_center(vh, crop_px) if crop_px else vh
                 in_gt = _crop_center(gt, crop_px) if crop_px and gt is not None else gt
                 in_ref2 = _crop_center(ref2, crop_px) if crop_px and ref2 is not None else ref2
+                in_ref2_vh = _crop_center(ref2_vh, crop_px) if crop_px and ref2_vh is not None else ref2_vh
 
                 exec_kw = dict(kw)
                 if filter_id in MULTITEMP_METHODS:
+                    # Передаём temporal_target_index и temporal_positions, чтобы
+                    # tau_v и каскады не дублировали целевой кадр (весной index=1) и не
+                    # принимали соседние несмежные сезоны за соседние даты.
                     exec_kw["temporal_stack_vv"] = stack_vv
                     exec_kw["temporal_stack_vh"] = stack_vh
+                    exec_kw["temporal_target_index"] = target_index
+                    exec_kw["temporal_positions"] = temporal_positions
                 if filter_id in DL_REMAINING or filter_id == "cascade_ftv_resnet":
                     exec_kw["max_tiles"] = 100000
                     exec_kw["batch_size"] = 256 if int(kw.get("patch_size", 256)) < 64 else 32
 
                 started = time.perf_counter()
-                out_vv, _ = spec.execute(in_vv, in_vh, **exec_kw)
+                out_vv, out_vh = spec.execute(in_vv, in_vh, **exec_kw)
                 if spec.is_gpu and torch.cuda.is_available():
                     torch.cuda.synchronize()
                 elapsed = time.perf_counter() - started
@@ -294,7 +303,10 @@ def main() -> None:
                     "run_status": "OK",
                     "elapsed_seconds": elapsed,
                 }
-                row.update(_metric_values(in_vv, out_vv, in_gt, in_ref2))
+                row.update(_metric_values(
+                    in_vv, out_vv, in_gt, in_ref2,
+                    raw_vh=in_vh, filt_vh=out_vh, ref2_vh=in_ref2_vh,
+                ))
                 rows.append(row)
 
             _atomic_write_csv(detail_path, rows, EXTRA_DETAIL_FIELDS)

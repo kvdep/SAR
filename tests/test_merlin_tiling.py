@@ -23,10 +23,9 @@ class MerlinTilingTests(unittest.TestCase):
     def test_identity_model_reconstructs_image_across_tiles(self):
         image = np.linspace(0.1, 0.9, 12 * 20, dtype=np.float32).reshape(12, 20)
         result = filters_suite._run_dl_tiled(Identity(), image, patch_size=16, overlap=4)
-        expected = np.clip(image, float(np.min(image)), float(np.percentile(image, 99.5)))
         self.assertEqual(result.shape, image.shape)
         self.assertTrue(np.isfinite(result).all())
-        np.testing.assert_allclose(result, expected, rtol=2e-6, atol=2e-6)
+        np.testing.assert_allclose(result, image, rtol=2e-6, atol=2e-6)
 
     def test_invalid_overlap_and_tile_budget_raise_before_inference(self):
         image = np.ones((400, 400), dtype=np.float32)

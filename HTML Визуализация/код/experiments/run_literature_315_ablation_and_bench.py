@@ -32,7 +32,7 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
 from config import SCENES_REGISTRY, load_scene_rasters
-from filter_registry import FilterRegistry, compute_metrics
+from filter_registry import FilterRegistry, aggregate_judge1_summary, compute_metrics
 import filters_suite
 from temporal_holdout import split_temporal_holdout
 from run_extra_methods_ablation import (
@@ -49,6 +49,7 @@ from run_filter_ablation import (
     _atomic_write_csv,
     _atomic_write_json,
     _git_commit,
+    _load_ref2_vh,
     _load_season_data,
     _metric_values,
     _run_id,
@@ -164,32 +165,44 @@ def update_8_scene_benchmarks() -> None:
             stack_vv.append(av)
             stack_vh.append(ah)
         t_target = input_seasons.index("spring") if "spring" in input_seasons else None
+        temporal_positions = [season_indices[s] for s in input_seasons]
         ref2_vv = None
-        if reference_season is not None and f"{reference_season}_vv" in s_data:
-            arr_ref = s_data[f"{reference_season}_vv"].astype(np.float32)
-            if arr_ref.shape != (H, W):
-                arr_ref = np.array(Image.fromarray(arr_ref).resize((W, H), Image.Resampling.BILINEAR))
-            ref2_vv = arr_ref
+        ref2_vh = None
+        if reference_season is not None and s_data is not None:
+            if f"{reference_season}_vv" in s_data:
+                arr_ref = s_data[f"{reference_season}_vv"].astype(np.float32)
+                if arr_ref.shape != (H, W):
+                    arr_ref = np.array(Image.fromarray(arr_ref).resize((W, H), Image.Resampling.BILINEAR))
+                ref2_vv = arr_ref
+            if f"{reference_season}_vh" in s_data:
+                arr_ref_vh = s_data[f"{reference_season}_vh"].astype(np.float32)
+                if arr_ref_vh.shape != (H, W):
+                    arr_ref_vh = np.array(Image.fromarray(arr_ref_vh).resize((W, H), Image.Resampling.BILINEAR))
+                ref2_vh = arr_ref_vh
 
         for fid in LIT_7_METHODS:
             spec = FilterRegistry.get(fid)
             exec_kw = {"temporal_stack_vv": stack_vv, "temporal_stack_vh": stack_vh}
             if t_target is not None:
                 exec_kw["temporal_target_index"] = t_target
+                exec_kw["temporal_positions"] = temporal_positions
             spec.execute(vv, vh, **exec_kw)
             if torch.cuda.is_available():
                 torch.cuda.synchronize()
             times = []
-            out_vv = vv
+            out_vv, out_vh = vv, vh
             for _ in range(3):
                 if torch.cuda.is_available():
                     torch.cuda.synchronize()
                 t0 = time.perf_counter()
-                out_vv, _ = spec.execute(vv, vh, **exec_kw)
+                out_vv, out_vh = spec.execute(vv, vh, **exec_kw)
                 if torch.cuda.is_available():
                     torch.cuda.synchronize()
                 times.append(time.perf_counter() - t0)
-            m = compute_metrics(vv, out_vv, gt_lin=gt_vv, looks=4.4, ref2_lin=ref2_vv)
+            m = compute_metrics(
+                vv, out_vv, gt_lin=gt_vv, looks=4.4, ref2_lin=ref2_vv,
+                raw_vh=vh, filt_vh=out_vh, ref2_vh=ref2_vh,
+            )
             m["speed_sec"] = float(np.median(times))
             m["filter_id"] = fid
             m["name"] = spec.name
@@ -203,15 +216,26 @@ def update_8_scene_benchmarks() -> None:
     for fid, spec in FilterRegistry.list_all().items():
         if not all(fid in all_scenes_data[s] for s in scenes):
             continue
-        psnrs = [all_scenes_data[s][fid]["psnr"] for s in ("benevento", "rome", "serre_poncon") if all_scenes_data[s][fid].get("psnr") is not None]
-        ssims = [all_scenes_data[s][fid]["ssim"] for s in ("benevento", "rome", "serre_poncon") if all_scenes_data[s][fid].get("ssim") is not None]
-        top_status = Counter(all_scenes_data[s][fid]["judge1_status"] for s in scenes).most_common(1)[0][0]
+        psnrs = [all_scenes_data[s][fid]["psnr"] for s in scenes if all_scenes_data[s][fid].get("psnr") is not None]
+        ssims = [all_scenes_data[s][fid]["ssim"] for s in scenes if all_scenes_data[s][fid].get("ssim") is not None]
+        # Используем aggregate_judge1_summary (MIXED при равенстве частот) + непрерывный score.
+        j1_summary = aggregate_judge1_summary(
+            [all_scenes_data[s][fid]["judge1_status"] for s in scenes],
+            scores=[all_scenes_data[s][fid].get("judge1_score", 0.0) for s in scenes],
+        )
+        vh_scores = [all_scenes_data[s][fid].get("vh_judge1_score") for s in scenes if all_scenes_data[s][fid].get("vh_judge1_score") is not None]
+        vh_biases = [all_scenes_data[s][fid].get("vh_bias_db") for s in scenes if all_scenes_data[s][fid].get("vh_bias_db") is not None]
+        vh_statuses = [all_scenes_data[s][fid].get("vh_judge1_status") for s in scenes if all_scenes_data[s][fid].get("vh_judge1_status")]
+        vh_agg = aggregate_judge1_summary(vh_statuses, scores=vh_scores) if vh_statuses else None
         avg_results[fid] = {
             "filter_id": fid,
             "name": spec.name,
             "category": spec.category,
             "speed_sec": float(np.mean([all_scenes_data[s][fid]["speed_sec"] for s in scenes])),
-            "judge1_status": top_status,
+            "judge1_status": j1_summary["judge1_status"],
+            "judge1_score": j1_summary["judge1_score"],
+            "judge1_pass_rate": j1_summary["judge1_pass_rate"],
+            "judge1_pass_count": j1_summary["judge1_pass_count"],
             "judge2_rmse_pct": float(np.mean([all_scenes_data[s][fid]["judge2_rmse_pct"] for s in scenes])),
             "judge2_mse_ln": float(np.mean([all_scenes_data[s][fid]["judge2_mse_ln"] for s in scenes])),
             "judge1_bias_db": float(np.mean([all_scenes_data[s][fid]["judge1_bias_db"] for s in scenes])),
@@ -226,6 +250,10 @@ def update_8_scene_benchmarks() -> None:
             "smpi": float(np.mean([all_scenes_data[s][fid]["smpi"] for s in scenes])),
             "ratio_var": float(np.mean([all_scenes_data[s][fid]["ratio_var"] for s in scenes])),
             "moran_i": float(np.mean([all_scenes_data[s][fid]["moran_i"] for s in scenes])),
+            "valid_frac": float(np.mean([all_scenes_data[s][fid].get("valid_frac", 1.0) for s in scenes])),
+            "vh_judge1_status": vh_agg["judge1_status"] if vh_agg else "N/A",
+            "vh_judge1_score": float(np.mean(vh_scores)) if vh_scores else None,
+            "vh_bias_db": float(np.mean(vh_biases)) if vh_biases else None,
             "psnr": float(np.mean(psnrs)) if psnrs else None,
             "ssim": float(np.mean(ssims)) if ssims else None,
         }
@@ -264,23 +292,27 @@ def run_ablation() -> None:
     fields = (
         "run_id", "git_commit", "device", "filter_id", "filter_name", "category", "scope",
         "is_default", "params_json", "crop_px",
-        "scene_count", "completed_runs", "skipped_runs", "judge1_pass_count", "judge1_pass_rate", "judge1_status_counts",
+        "scene_count", "completed_runs", "skipped_runs", "judge1_status", "judge1_pass_count", "judge1_pass_rate", "judge1_status_counts",
     ) + tuple(f"{metric}_{stat}" for metric in SUMMARY_METRICS for stat in ("mean", "median", "std"))
 
     try:
         for sc_idx, scene_id in enumerate(SCENE_IDS, 1):
-            _, vv, vh, gt, ref2, _, stack_vv, stack_vh, *_ = _load_season_data(scene_id, "spring")
+            (scene_obj, vv, vh, gt, ref2, _, stack_vv, stack_vh,
+             target_index, reference_season, temporal_positions) = _load_season_data(scene_id, "spring")
+            ref2_vh = _load_ref2_vh(scene_obj, reference_season, vv.shape)
             for filter_id, scope, crop_px, kw in configs:
                 spec = FilterRegistry.get(filter_id)
                 exec_kw = dict(kw)
                 if filter_id == "rabasar_dl":
                     exec_kw["temporal_stack_vv"] = stack_vv
                     exec_kw["temporal_stack_vh"] = stack_vh
+                    exec_kw["temporal_target_index"] = target_index
+                    exec_kw["temporal_positions"] = temporal_positions
                 if filter_id in ("gr2r_gamma", "rpn_trigamma"):
                     exec_kw["max_tiles"] = 100000
 
                 started = time.perf_counter()
-                out_vv, _ = spec.execute(vv, vh, **exec_kw)
+                out_vv, out_vh = spec.execute(vv, vh, **exec_kw)
                 if spec.is_gpu and torch.cuda.is_available():
                     torch.cuda.synchronize()
                 elapsed = time.perf_counter() - started
@@ -301,7 +333,10 @@ def run_ablation() -> None:
                     "run_status": "OK",
                     "elapsed_seconds": elapsed,
                 }
-                row.update(_metric_values(vv, out_vv, gt, ref2))
+                row.update(_metric_values(
+                    vv, out_vv, gt, ref2,
+                    raw_vh=vh, filt_vh=out_vh, ref2_vh=ref2_vh,
+                ))
                 rows.append(row)
 
             _atomic_write_csv(detail_path, rows, EXTRA_DETAIL_FIELDS)

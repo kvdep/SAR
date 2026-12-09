@@ -16,6 +16,7 @@ class HtmlMetricOrderTests(unittest.TestCase):
 
         self.assertEqual(keys, [
             "judge1_status",
+            "judge1_score",
             "judge2_rmse_pct",
             "judge2_mse_ln",
             "judge1_bias_db",
@@ -30,6 +31,8 @@ class HtmlMetricOrderTests(unittest.TestCase):
             "moran_i",
             "ssi",
             "smpi",
+            "vh_judge1_score",
+            "vh_bias_db",
             "psnr",
             "ssim",
             "time_ms",

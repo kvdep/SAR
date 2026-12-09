@@ -19,7 +19,7 @@ if MODULE_DIR not in sys.path:
     sys.path.insert(0, MODULE_DIR)
 
 from config import SCENES_REGISTRY, load_scene_rasters
-from filter_registry import FilterRegistry, compute_metrics
+from filter_registry import FilterRegistry, aggregate_judge1_summary, compute_metrics
 from temporal_holdout import split_temporal_holdout
 import filters_suite
 import filters_proposed
@@ -60,22 +60,31 @@ def evaluate_scene(scene_id: str):
 
     temporal_target_index = input_seasons.index("spring") if "spring" in input_seasons else None
     ref2_vv = None
+    ref2_vh = None
     if reference_season is not None and f"{reference_season}_vv" in s_data:
         arr_ref = s_data[f"{reference_season}_vv"].astype(np.float32)
         if arr_ref.shape != (H, W):
             arr_ref = np.array(Image.fromarray(arr_ref).resize((W, H), Image.Resampling.BILINEAR))
         ref2_vv = arr_ref
+        if f"{reference_season}_vh" in s_data:
+            arr_ref_vh = s_data[f"{reference_season}_vh"].astype(np.float32)
+            if arr_ref_vh.shape != (H, W):
+                arr_ref_vh = np.array(Image.fromarray(arr_ref_vh).resize((W, H), Image.Resampling.BILINEAR))
+            ref2_vh = arr_ref_vh
 
     all_filters = FilterRegistry.list_all()
     scene_results = {}
 
     for fid, spec in all_filters.items():
+        # Передаём temporal_target_index всем многовременным фильтрам (quegan_yu, tau_v, rabasar_dl, каскадам),
+        # чтобы исключить повторный учёт целевого кадра внутри стека и сохранить привязку дат.
         exec_kwargs = {
             "temporal_stack_vv": stack_vv,
             "temporal_stack_vh": stack_vh,
         }
-        if fid == "quegan_yu" and temporal_target_index is not None:
+        if temporal_target_index is not None:
             exec_kwargs["temporal_target_index"] = temporal_target_index
+        if fid == "quegan_yu" or fid == "rabasar_dl":
             exec_kwargs["temporal_positions"] = temporal_positions
 
         # Прогрев
@@ -102,7 +111,10 @@ def evaluate_scene(scene_id: str):
             times.append(t1 - t0)
 
         speed_sec = float(np.median(times))
-        m = compute_metrics(vv, out_vv, gt_lin=gt_vv, looks=4.4, ref2_lin=ref2_vv)
+        m = compute_metrics(
+            vv, out_vv, gt_lin=gt_vv, looks=4.4, ref2_lin=ref2_vv,
+            raw_vh=vh, filt_vh=out_vh, ref2_vh=ref2_vh,
+        )
         m["speed_sec"] = speed_sec
         m["filter_id"] = fid
         m["name"] = spec.name
@@ -152,29 +164,37 @@ def main():
         r_vars = [all_scenes_data[s][fid]["ratio_var"] for s in scenes if fid in all_scenes_data[s]]
         morans = [all_scenes_data[s][fid]["moran_i"] for s in scenes if fid in all_scenes_data[s]]
         
-        # Ground Truth метрики (по 3 сценам с GT: benevento, rome, serre_poncon)
+        # Метрики относительно внешнего GT (вычисляются только при наличии переданного I_gt; на реальных Sentinel-1 vv_gt/vh_gt нет)
         psnrs = [
             all_scenes_data[s][fid]["psnr"]
-            for s in ["benevento", "rome", "serre_poncon"]
+            for s in scenes
             if fid in all_scenes_data[s] and all_scenes_data[s][fid].get("psnr") is not None
         ]
         ssims = [
             all_scenes_data[s][fid]["ssim"]
-            for s in ["benevento", "rome", "serre_poncon"]
+            for s in scenes
             if fid in all_scenes_data[s] and all_scenes_data[s][fid].get("ssim") is not None
         ]
 
-        # Определяем итоговый вердикт Судьи 1 (наиболее частый статус или статус по Беневенто)
+        # Агрегация Судьи 1 без произвольного разрешения ничьих: непрерывный скор + доля PASS + честная мода / MIXED.
         statuses = [all_scenes_data[s][fid]["judge1_status"] for s in scenes if fid in all_scenes_data[s]]
-        from collections import Counter
-        top_status = Counter(statuses).most_common(1)[0][0]
+        j1_scores = [all_scenes_data[s][fid].get("judge1_score", 0.0) for s in scenes if fid in all_scenes_data[s]]
+        vh_statuses = [all_scenes_data[s][fid]["vh_judge1_status"] for s in scenes if fid in all_scenes_data[s] and all_scenes_data[s][fid].get("vh_judge1_status")]
+        vh_scores = [all_scenes_data[s][fid]["vh_judge1_score"] for s in scenes if fid in all_scenes_data[s] and all_scenes_data[s][fid].get("vh_judge1_score") is not None]
+        vh_biases = [all_scenes_data[s][fid]["vh_bias_db"] for s in scenes if fid in all_scenes_data[s] and all_scenes_data[s][fid].get("vh_bias_db") is not None]
+        valid_fracs = [all_scenes_data[s][fid].get("valid_frac", 1.0) for s in scenes if fid in all_scenes_data[s]]
+        agg_j1 = aggregate_judge1_summary(statuses, j1_scores)
+        agg_vh = aggregate_judge1_summary(vh_statuses, vh_scores) if vh_statuses else None
 
         avg_results[fid] = {
             "filter_id": fid,
             "name": spec.name,
             "category": spec.category,
             "speed_sec": float(np.mean(speeds)),
-            "judge1_status": top_status,
+            "judge1_status": agg_j1["judge1_status"],
+            "judge1_score": float(agg_j1["judge1_score"]),
+            "judge1_pass_rate": float(agg_j1["judge1_pass_rate"]),
+            "judge1_pass_count": int(agg_j1["judge1_pass_count"]),
             "judge2_rmse_pct": float(np.mean(j2_rmse)),
             "judge2_mse_ln": float(np.mean(j2_mse)),
             "judge1_bias_db": float(np.mean(j1_bias)),
@@ -189,6 +209,10 @@ def main():
             "smpi": float(np.mean(smpis)),
             "ratio_var": float(np.mean(r_vars)),
             "moran_i": float(np.mean(morans)),
+            "valid_frac": float(np.mean(valid_fracs)) if valid_fracs else None,
+            "vh_judge1_status": agg_vh["judge1_status"] if agg_vh else "N/A",
+            "vh_judge1_score": float(np.mean(vh_scores)) if vh_scores else None,
+            "vh_bias_db": float(np.mean(vh_biases)) if vh_biases else None,
             "psnr": float(np.mean(psnrs)) if psnrs else None,
             "ssim": float(np.mean(ssims)) if ssims else None,
         }

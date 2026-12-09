@@ -15,6 +15,7 @@ BENCHMARK_HEADERS = [
     "Судья 2: RMSE (%)",
     "Судья 2: MSE_ln",
     "Скорость (с)",
+    "Судья 1: Скор [0..1]",
     "Судья 1: Bias (дБ)",
     "Судья 1: Var(ln r)",
     "Судья 1: Цель psi1(L)",
@@ -27,6 +28,8 @@ BENCHMARK_HEADERS = [
     "SMPI",
     "Var(r)",
     "Moran's I",
+    "VH: Скор Судьи 1",
+    "VH: Bias (дБ)",
     "PSNR (дБ)",
     "SSIM",
 ]
@@ -35,6 +38,8 @@ _SORT_METRICS = (
     "judge2_rmse_pct",
     "judge2_mse_ln",
     "speed_sec",
+    # ВАЖНО: judge1_score направлен вверх (чем выше, тем лучше -> знак минус при сортировке).
+    "judge1_score",
     "judge1_bias_db",
     "judge1_var_ln_r",
     "judge1_psi1_target",
@@ -47,6 +52,8 @@ _SORT_METRICS = (
     "smpi",
     "ratio_var",
     "moran_i",
+    "vh_judge1_score",
+    "vh_bias_db",
     "psnr",
     "ssim",
 )
@@ -55,6 +62,7 @@ _ROW_METRICS = (
     "judge2_rmse_pct",
     "judge2_mse_ln",
     "speed_sec",
+    "judge1_score",
     "judge1_bias_db",
     "judge1_var_ln_r",
     "judge1_psi1_target",
@@ -67,9 +75,13 @@ _ROW_METRICS = (
     "smpi",
     "ratio_var",
     "moran_i",
+    "vh_judge1_score",
+    "vh_bias_db",
     "psnr",
     "ssim",
 )
+
+_DESCENDING_METRICS = {"judge1_score", "vh_judge1_score", "enl", "psnr", "ssim"}
 
 
 def _sort_number(metrics: Mapping[str, Any], key: str) -> float:
@@ -82,12 +94,16 @@ def _sort_number(metrics: Mapping[str, Any], key: str) -> float:
 
 
 def sort_benchmark_items(results: Mapping[str, Mapping[str, Any]]) -> List[Tuple[str, Mapping[str, Any]]]:
-    """Сначала PASS, затем RMSE, MSE_ln и остальные числовые столбцы слева направо."""
+    """Сначала PASS, затем RMSE, MSE_ln, скорость, непрерывный скор Судьи 1 (по убыванию) и остальные столбцы."""
     def key(item: Tuple[str, Mapping[str, Any]]) -> tuple[Any, ...]:
         filter_id, metrics = item
         status = str(metrics.get("judge1_status") or "N/A")
         verdict_group = 0 if status == "PASS" else 1
-        return (verdict_group, *(_sort_number(metrics, metric) for metric in _SORT_METRICS), status, filter_id)
+        metric_tuple = tuple(
+            (-_sort_number(metrics, m) if (m in _DESCENDING_METRICS and math.isfinite(_sort_number(metrics, m))) else _sort_number(metrics, m))
+            for m in _SORT_METRICS
+        )
+        return (verdict_group, *metric_tuple, status, filter_id)
 
     return sorted(results.items(), key=key)
 

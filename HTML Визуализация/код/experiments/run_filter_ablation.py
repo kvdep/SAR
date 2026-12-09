@@ -38,7 +38,7 @@ if CODE_DIR not in sys.path:
     sys.path.insert(0, CODE_DIR)
 
 from config import SCENES_REGISTRY, load_scene_rasters
-from filter_registry import FilterRegistry, compute_metrics
+from filter_registry import FilterRegistry, aggregate_judge1_summary, compute_metrics
 import filters_proposed
 import filters_suite
 from temporal_holdout import split_temporal_holdout
@@ -61,10 +61,14 @@ OVERLAP256_CROP_SIZE = 288
 MAX_TILES = 100000
 
 SCENE_IDS = tuple(SCENES_REGISTRY.keys())
+# Включаем непрерывный скор Судьи 1 (`judge1_score` в [0, 1]), долю валидных пикселей `valid_frac`
+# (для контроля маскирования 1e-6 nodata) и кросс-поляризационную проверку VH (`vh_judge1_*`,
+# `vh_bias_db`), чтобы выявлять утечку каналов VV->VH и деградацию второго канала при тюнинге.
 METRIC_COLUMNS = (
-    "judge1_status", "judge1_bias_db", "judge1_var_ln_r", "judge1_psi1_target",
+    "judge1_status", "judge1_score", "judge1_bias_db", "judge1_var_ln_r", "judge1_psi1_target",
     "judge1_d_rho", "judge2_rmse_pct", "judge2_mse_ln", "looks_est", "enl", "epi",
     "bias_db", "ssi", "smpi", "ratio_var", "moran_i", "psnr", "ssim",
+    "valid_frac", "vh_judge1_status", "vh_judge1_score", "vh_bias_db",
 )
 BASE_FIELDS = ("run_id", "git_commit", "device", "scene_id", "season", "scope")
 QY_FIELDS = BASE_FIELDS + (
@@ -76,6 +80,7 @@ MERLIN_FIELDS = BASE_FIELDS + (
     "tile_count_per_channel", "run_status", "elapsed_seconds",
 ) + METRIC_COLUMNS
 SUMMARY_METRICS = (
+    "judge1_score", "vh_judge1_score", "vh_bias_db",
     "judge2_rmse_pct", "judge2_mse_ln", "judge1_bias_db", "judge1_d_rho",
     "enl", "epi", "ssi", "smpi", "ratio_var", "moran_i", "psnr", "ssim", "elapsed_seconds",
 )
@@ -195,6 +200,23 @@ def _load_season_data(scene_id: str, target_season: str = "spring"):
     )
 
 
+def _load_ref2_vh(scene: Any, reference_season: Optional[str], target_shape: Tuple[int, int]) -> Optional[np.ndarray]:
+    """Загружает удержанный reference-кадр VH (temporal holdout) с защитой от missing/mock сцен."""
+    if scene is None or reference_season is None:
+        return None
+    seasons_file = getattr(scene, "seasons_file", None)
+    if not seasons_file or not os.path.exists(seasons_file):
+        return None
+    with np.load(seasons_file) as season_data:
+        key = f"{reference_season}_vh"
+        if key not in season_data:
+            return None
+        ref2_vh = season_data[key].astype(np.float32)
+    if ref2_vh.shape != target_shape:
+        raise ValueError(f"Judge 2 VH reference сцены {getattr(scene, 'scene_id', '?')} не выровнена: {ref2_vh.shape} != {target_shape}")
+    return ref2_vh
+
+
 def _load_spring_data(scene_id: str):
     return _load_season_data(scene_id, "spring")
 
@@ -206,8 +228,19 @@ def _crop_center(image: np.ndarray, size: int) -> np.ndarray:
     return image[y0:y0 + crop_h, x0:x0 + crop_w]
 
 
-def _metric_values(raw: np.ndarray, filtered: np.ndarray, gt: np.ndarray, ref2: np.ndarray) -> Dict[str, Any]:
-    result = compute_metrics(raw, filtered, gt_lin=gt, looks=4.4, ref2_lin=ref2)
+def _metric_values(
+    raw: np.ndarray,
+    filtered: np.ndarray,
+    gt: Optional[np.ndarray],
+    ref2: Optional[np.ndarray],
+    raw_vh: Optional[np.ndarray] = None,
+    filt_vh: Optional[np.ndarray] = None,
+    ref2_vh: Optional[np.ndarray] = None,
+) -> Dict[str, Any]:
+    result = compute_metrics(
+        raw, filtered, gt_lin=gt, looks=4.4, ref2_lin=ref2,
+        raw_vh=raw_vh, filt_vh=filt_vh, ref2_vh=ref2_vh,
+    )
     return {key: result.get(key) for key in METRIC_COLUMNS}
 
 
@@ -267,16 +300,29 @@ def _summarize(rows: Sequence[Mapping[str, Any]], group_keys: Sequence[str]) -> 
         status_counts: Dict[str, int] = defaultdict(int)
         for item in items:
             status_counts[str(item.get("judge1_status") or item.get("run_status"))] += 1
+        statuses_for_agg = [
+            str(item.get("judge1_status") or item.get("run_status") or "N/A")
+            for item in (completed if completed else items)
+        ]
+        scores_for_agg = [
+            float(item["judge1_score"])
+            for item in completed
+            if item.get("judge1_score") not in (None, "")
+        ]
+        # Агрегируем дискретный вердикт через aggregate_judge1_summary (MIXED при равенстве частот)
+        # вместо лексикографического max, а непрерывное качество сохраняем в judge1_score_mean.
+        agg_j1 = aggregate_judge1_summary(
+            statuses_for_agg,
+            scores=scores_for_agg if completed and len(scores_for_agg) == len(completed) else None,
+        )
         record = dict(zip(group_keys, group_key))
         record.update({
             "scene_count": len({item.get("scene_id") for item in completed}),
             "completed_runs": len(completed),
             "skipped_runs": len(items) - len(completed),
-            "judge1_pass_count": sum(item.get("judge1_status") == "PASS" for item in completed),
-            "judge1_pass_rate": (
-                sum(item.get("judge1_status") == "PASS" for item in completed) / len(completed)
-                if completed else None
-            ),
+            "judge1_status": agg_j1["judge1_status"],
+            "judge1_pass_count": agg_j1["judge1_pass_count"] if completed else 0,
+            "judge1_pass_rate": agg_j1["judge1_pass_rate"] if completed else None,
             "judge1_status_counts": json.dumps(status_counts, ensure_ascii=False, sort_keys=True),
         })
         for metric in SUMMARY_METRICS:
@@ -304,7 +350,7 @@ def _write_qy_summary(output_dir: str, run_id: str, commit: str, device_name: st
     for record in all_groups:
         record.update({"run_id": run_id, "git_commit": commit, "device": device_name, "scope": "full_scene"})
     fields = ("run_id", "git_commit", "device", "scope", "season", "win", "temporal_count_requested", "temporal_count_used",
-              "scene_count", "completed_runs", "skipped_runs", "judge1_pass_count", "judge1_pass_rate", "judge1_status_counts")
+              "scene_count", "completed_runs", "skipped_runs", "judge1_status", "judge1_pass_count", "judge1_pass_rate", "judge1_status_counts")
     fields += tuple(f"{metric}_{stat}" for metric in SUMMARY_METRICS for stat in ("mean", "median", "std"))
     _atomic_write_csv(os.path.join(output_dir, "quegan_yu_summary.csv"), all_groups, fields)
 
@@ -314,7 +360,7 @@ def _write_merlin_summary(output_dir: str, run_id: str, commit: str, device_name
     for record in groups:
         record.update({"run_id": run_id, "git_commit": commit, "device": device_name})
     fields = ("run_id", "git_commit", "device", "scope", "patch_size_requested", "overlap_requested", "crop_px", "stride_px",
-              "scene_count", "completed_runs", "skipped_runs", "judge1_pass_count", "judge1_pass_rate", "judge1_status_counts")
+              "scene_count", "completed_runs", "skipped_runs", "judge1_status", "judge1_pass_count", "judge1_pass_rate", "judge1_status_counts")
     fields += tuple(f"{metric}_{stat}" for metric in SUMMARY_METRICS for stat in ("mean", "median", "std"))
     _atomic_write_csv(os.path.join(output_dir, "merlin_summary.csv"), groups, fields)
 
@@ -325,8 +371,9 @@ def run_qy_ablation(output_dir: str, run_id: str, commit: str, device_name: str)
     output_path = os.path.join(output_dir, "quegan_yu_detail.csv")
     for scene_number, scene_id in enumerate(SCENE_IDS, 1):
         for target_season in QY_SEASONS:
-            (_, vv, vh, gt, ref2, season_names, stack_vv, stack_vh, target_index,
+            (scene_obj, vv, vh, gt, ref2, season_names, stack_vv, stack_vh, target_index,
              reference_season, temporal_positions) = _load_season_data(scene_id, target_season)
+            ref2_vh = _load_ref2_vh(scene_obj, reference_season, vv.shape)
             season_rows: List[Dict[str, Any]] = []
             for win in QY_WINDOWS:
                 for requested_count in QY_TEMPORAL_COUNTS:
@@ -334,7 +381,7 @@ def run_qy_ablation(output_dir: str, run_id: str, commit: str, device_name: str)
                         len(season_names), target_index, requested_count, temporal_positions
                     )
                     started = time.perf_counter()
-                    out_vv, _ = spec.execute(
+                    out_vv, out_vh = spec.execute(
                         vv, vh, temporal_stack_vv=stack_vv, temporal_stack_vh=stack_vh,
                         temporal_target_index=target_index, temporal_positions=temporal_positions,
                         win=win, temporal_count=requested_count,
@@ -348,7 +395,7 @@ def run_qy_ablation(output_dir: str, run_id: str, commit: str, device_name: str)
                         "selected_seasons": ";".join(season_names[idx] for idx in used_indices),
                         "judge2_reference_season": reference_season,
                         "elapsed_seconds": elapsed,
-                        **_metric_values(vv, out_vv, gt, ref2),
+                        **_metric_values(vv, out_vv, gt, ref2, raw_vh=vh, filt_vh=out_vh, ref2_vh=ref2_vh),
                     }
                     rows.append(row)
                     season_rows.append(row)
@@ -386,19 +433,21 @@ def run_merlin_ablation(output_dir: str, run_id: str, commit: str, device_name: 
 
     configs = _merlin_configs()
     for scene_number, scene_id in enumerate(SCENE_IDS, 1):
-        _, vv, vh, gt, ref2, *_ = _load_season_data(scene_id, "spring")
+        (scene_obj, vv, vh, gt, ref2, _, _, _, _, reference_season, _) = _load_season_data(scene_id, "spring")
+        ref2_vh = _load_ref2_vh(scene_obj, reference_season, vv.shape)
         for scope, patch_size, overlap, crop_size, batch_size in configs:
             input_vv = _crop_center(vv, crop_size) if crop_size else vv
             input_vh = _crop_center(vh, crop_size) if crop_size else vh
             input_gt = _crop_center(gt, crop_size) if crop_size and gt is not None else gt
             input_ref2 = _crop_center(ref2, crop_size) if crop_size and ref2 is not None else ref2
+            input_ref2_vh = _crop_center(ref2_vh, crop_size) if crop_size and ref2_vh is not None else ref2_vh
             tile_count = filters_suite.estimate_dl_tile_count(input_vv.shape, patch_size, overlap)
             if tile_count > MAX_TILES:
                 raise RuntimeError(
                     f"Конфигурация {scope} (patch={patch_size}, overlap={overlap}) требует {tile_count} тайлов > {MAX_TILES}"
                 )
             started = time.perf_counter()
-            out_vv, _ = spec.execute(
+            out_vv, out_vh = spec.execute(
                 input_vv, input_vh, patch_size=patch_size, overlap=overlap,
                 max_tiles=MAX_TILES, batch_size=batch_size,
             )
@@ -413,7 +462,10 @@ def run_merlin_ablation(output_dir: str, run_id: str, commit: str, device_name: 
                 "tile_count_per_channel": tile_count,
                 "run_status": "OK", "elapsed_seconds": elapsed,
             }
-            row.update(_metric_values(input_vv, out_vv, input_gt, input_ref2))
+            row.update(_metric_values(
+                input_vv, out_vv, input_gt, input_ref2,
+                raw_vh=input_vh, filt_vh=out_vh, ref2_vh=input_ref2_vh,
+            ))
             rows.append(row)
 
         _atomic_write_csv(output_path, rows, MERLIN_FIELDS)

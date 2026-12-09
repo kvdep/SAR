@@ -706,6 +706,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
                 <div style="font-size: 0.75rem; color: #9fa8da; margin-bottom: 4px;">Сортировка таблицы:</div>
                 <select id="ablation-sort" onchange="renderAblationTable()">
                     <option value="rmse_asc">Лучший RMSE (%) ↑</option>
+                    <option value="score_desc">Скор Судьи 1 [0..1] ↓</option>
                     <option value="pass_desc">PASS из 8 сцен ↓</option>
                     <option value="delta_rmse_asc">Макс. выигрыш ΔRMSE (%) ↓</option>
                     <option value="enl_desc">Лучший ENL ↓</option>
@@ -2281,11 +2282,13 @@ HTML_TEMPLATE = """<!DOCTYPE html>
                 const distA = Math.abs(vA - 0.227);
                 const distB = Math.abs(vB - 0.227);
                 score = (distA - distB) / Math.max(distA, 0.05);
+            } else if (metricKey === 'judge1_score' || metricKey === 'vh_judge1_score') {
+                score = diff / 0.10;
             } else if (metricKey === 'ssi' || metricKey === 'smpi' || metricKey === 'time_ms') {
                 score = -diff / Math.max(Math.abs(vA), 0.05);
             } else if (metricKey === 'psnr' || metricKey === 'ssim') {
                 score = diff / Math.max(Math.abs(vA), 0.05);
-            } else if (metricKey === 'judge1_bias_db' || metricKey === 'judge1_d_rho') {
+            } else if (metricKey === 'judge1_bias_db' || metricKey === 'judge1_d_rho' || metricKey === 'vh_bias_db') {
                 const distA = Math.abs(vA);
                 const distB = Math.abs(vB);
                 score = (distA - distB) / Math.max(distA, 0.05);
@@ -2344,7 +2347,8 @@ HTML_TEMPLATE = """<!DOCTYPE html>
 
             const allMetricDefs = [
                 // Приоритет диагностики: вердикт Судьи 1, RMSE, MSE_ln, затем остальные поля.
-                { key: 'judge1_status', name: 'Судья 1: Статус', group: 'judges', format: v => v ? `<span style="padding:2px 6px; border-radius:3px; font-weight:bold; ${v==='PASS'?'background:#00e676;color:#000':'background:#ff5252;color:#fff'}">${v}</span>` : '-' },
+                { key: 'judge1_status', name: 'Судья 1: Статус', group: 'judges', format: v => v ? `<span style="padding:2px 6px; border-radius:3px; font-weight:bold; ${v==='PASS'?'background:#00e676;color:#000':(v==='MIXED'?'background:#90caf9;color:#000':'background:#ff5252;color:#fff')}">${v}</span>` : '-' },
+                { key: 'judge1_score', name: 'Судья 1: Скор [0..1]', group: 'judges', format: v => typeof v === 'number' ? v.toFixed(4) : (v || '-') },
                 { key: 'judge2_rmse_pct', name: 'Судья 2: RMSE (%)', group: 'judges', format: v => typeof v === 'number' ? v.toFixed(2) + '%' : (v || '-') },
                 { key: 'judge2_mse_ln', name: 'Судья 2: Риск MSE ln', group: 'judges', format: v => typeof v === 'number' ? v.toFixed(4) : (v || '-') },
                 { key: 'judge1_bias_db', name: 'Судья 1: Bias r (дБ)', group: 'judges', format: v => typeof v === 'number' ? v.toFixed(3) : (v || '-') },
@@ -2360,6 +2364,8 @@ HTML_TEMPLATE = """<!DOCTYPE html>
                 { key: 'moran_i', name: "Moran's I (→ 0.0)", group: 'classic', format: v => typeof v === 'number' ? v.toFixed(4) : (v || '-') },
                 { key: 'ssi', name: 'SSI (< 1.0)', group: 'classic', format: v => typeof v === 'number' ? v.toFixed(3) : (v || '-') },
                 { key: 'smpi', name: 'SMPI (Качество)', group: 'classic', format: v => typeof v === 'number' ? v.toFixed(3) : (v || '-') },
+                { key: 'vh_judge1_score', name: 'VH: Скор Судьи 1', group: 'classic', format: v => typeof v === 'number' ? v.toFixed(4) : (v || '-') },
+                { key: 'vh_bias_db', name: 'VH: Bias (дБ)', group: 'classic', format: v => typeof v === 'number' ? v.toFixed(3) : (v || '-') },
                 { key: 'psnr', name: 'PSNR vs GT (дБ)', group: 'classic', format: v => typeof v === 'number' ? v.toFixed(2) : (v || '-') },
                 { key: 'ssim', name: 'SSIM vs GT', group: 'classic', format: v => typeof v === 'number' ? v.toFixed(3) : (v || '-') },
                 { key: 'time_ms', name: 'Время работы (мс)', group: 'classic', format: v => typeof v === 'number' ? v.toFixed(2) + ' мс' : (v || '-') },
@@ -2833,8 +2839,8 @@ HTML_TEMPLATE = """<!DOCTYPE html>
 
         function statusBadgeHtml(st) {
             const s = String(st || '—');
-            const bg = s === 'PASS' ? '#00e676' : (s === 'IDENTITY_DEGEN' ? '#ffa726' : (s === 'BIAS_FAIL' ? '#ef5350' : '#455a64'));
-            const fg = (s === 'PASS' || s === 'IDENTITY_DEGEN') ? '#000' : '#fff';
+            const bg = s === 'PASS' ? '#00e676' : (s === 'MIXED' ? '#90caf9' : (s === 'IDENTITY_DEGEN' ? '#ffa726' : (s === 'BIAS_FAIL' ? '#ef5350' : '#455a64')));
+            const fg = (s === 'PASS' || s === 'MIXED' || s === 'IDENTITY_DEGEN') ? '#000' : '#fff';
             return `<span style="display:inline-block; padding:1px 5px; border-radius:3px; font-weight:700; font-size:0.68rem; background:${bg}; color:${fg};">${escapeHtml(s)}</span>`;
         }
 
@@ -2847,17 +2853,18 @@ HTML_TEMPLATE = """<!DOCTYPE html>
             const payload = window.ABLATION_BEST || {};
             const allRows = Array.isArray(payload.methods) ? payload.methods.slice() : [];
             const passCountTotal = allRows.filter(r => r.best_status === 'PASS').length;
+            const mixedCountTotal = allRows.filter(r => r.best_status === 'MIXED').length;
             const improvedCount = allRows.filter(r => typeof r.delta_rmse_pct === 'number' && r.delta_rmse_pct < -0.05).length;
 
             if (statsEl) {
                 statsEl.innerHTML = allRows.length > 0
                     ? `Всего методов в сводке: <b>${allRows.length}</b><br>`
-                      + `С итоговым статусом <b>PASS</b> (по средним метрикам): <b>${passCountTotal}</b><br>`
+                      + `С итоговым статусом <b>PASS</b>: <b>${passCountTotal}</b> · <b>MIXED</b>: <b>${mixedCountTotal}</b><br>`
                       + `Улучшили RMSE относительно default: <b>${improvedCount}</b>`
                     : `Данные <code>all_42_methods_best.json</code> ещё не загружены в HTML.`;
             }
             if (badgeEl) {
-                badgeEl.innerText = allRows.length > 0 ? `Методов: ${allRows.length} | PASS: ${passCountTotal}` : 'Нет данных абляции';
+                badgeEl.innerText = allRows.length > 0 ? `Методов: ${allRows.length} | PASS: ${passCountTotal} | MIXED: ${mixedCountTotal}` : 'Нет данных абляции';
             }
 
             if (allRows.length === 0) {
@@ -2867,7 +2874,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
 
             const search = (document.getElementById('ablation-search')?.value || '').trim().toLowerCase();
             const catFilter = document.getElementById('ablation-cat-filter')?.value || 'all';
-            const sortBy = document.getElementById('ablation-sort')?.value || 'rmse_asc';
+            const sortBy = document.getElementById('ablation-sort')?.value || 'score_desc';
 
             let rows = allRows.filter(r => {
                 if (catFilter !== 'all' && r.category !== catFilter) return false;
@@ -2881,6 +2888,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
             rows.sort((a, b) => {
                 const n = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
                 if (sortBy === 'rmse_asc') return n(a.best_rmse_pct, 1e9) - n(b.best_rmse_pct, 1e9);
+                if (sortBy === 'score_desc') return n(b.best_judge1_score, -1) - n(a.best_judge1_score, -1) || (n(a.best_rmse_pct, 1e9) - n(b.best_rmse_pct, 1e9));
                 if (sortBy === 'pass_desc') return (b.best_pass_count || 0) - (a.best_pass_count || 0) || (n(a.best_rmse_pct, 1e9) - n(b.best_rmse_pct, 1e9));
                 if (sortBy === 'delta_rmse_asc') return n(a.delta_rmse_pct, 1e9) - n(b.delta_rmse_pct, 1e9);
                 if (sortBy === 'enl_desc') return n(b.best_enl, -1) - n(a.best_enl, -1);
@@ -2896,6 +2904,9 @@ HTML_TEMPLATE = """<!DOCTYPE html>
                 const btnHtml = canRun
                     ? `<button class="preset-pill" style="background:#00e676; color:#000; font-weight:700; border-color:#00c853;" onclick="applyAblationBestToMap('${escapeHtml(r.filter_id)}')">▶ На карту B</button>`
                     : `<span style="color:#78909c; font-size:0.70rem;">эталон A</span>`;
+                const scoreHtml = (r.default_judge1_score != null || r.best_judge1_score != null)
+                    ? `<div style="font-size:0.66rem; color:#80cbc4; margin-top:1px;">Скор: ${fmtNum(r.default_judge1_score, 3)} → <b>${fmtNum(r.best_judge1_score, 3)}</b></div>`
+                    : '';
                 return `
                     <tr>
                         <td style="text-align:left;">
@@ -2910,6 +2921,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
                         <td style="text-align:center; white-space:nowrap;">
                             ${statusBadgeHtml(r.default_status)} → ${statusBadgeHtml(r.best_status)}
                             <div style="font-size:0.67rem; color:#9fa8da; margin-top:2px;">PASS: ${r.best_pass_count || 0}/8</div>
+                            ${scoreHtml}
                         </td>
                         <td style="text-align:right; font-family:monospace; white-space:nowrap;">
                             <span style="color:#90a4ae;">${fmtNum(r.default_rmse_pct, 2, '%')}</span> → <b style="color:#fff;">${fmtNum(r.best_rmse_pct, 2, '%')}</b>

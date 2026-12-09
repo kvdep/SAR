@@ -111,7 +111,7 @@ def _number_format_for_header(header: Any) -> str | None:
         return "0"
     if any(token in key for token in ("judge2_rmse_pct", "rmse", "psnr", "enl", "looks_est", "взглядов")):
         return "0.00"
-    if any(token in key for token in ("mse_ln", "var(ln r)", "judge1_var_ln_r", "psi1", "d_rho", "moran")):
+    if any(token in key for token in ("скор", "judge1_score", "mse_ln", "var(ln r)", "judge1_var_ln_r", "psi1", "d_rho", "moran")):
         return "0.0000"
     if any(token in key for token in ("elapsed_seconds", "speed", "скорость", "time_ms")):
         return "0.0000"
@@ -185,6 +185,7 @@ def _format_requests(sheet_id: int, title: str, rows: Sequence[Sequence[Any]]) -
                          "startColumnIndex": 1, "endColumnIndex": 2}
         for status, color in (
             ("PASS", {"red": 0.78, "green": 0.93, "blue": 0.80}),
+            ("MIXED", {"red": 0.84, "green": 0.90, "blue": 0.98}),
             ("OVER_SMOOTH", {"red": 1.0, "green": 0.97, "blue": 0.78}),
             ("UNDER_SMOOTH", {"red": 1.0, "green": 0.97, "blue": 0.78}),
             ("BIAS_FAIL", {"red": 0.97, "green": 0.76, "blue": 0.76}),
@@ -233,15 +234,31 @@ def _format_requests(sheet_id: int, title: str, rows: Sequence[Sequence[Any]]) -
             requests.append({"addConditionalFormatRule": {"rule": {"ranges": [rng], "gradientRule": gradient}, "index": rule_index}})
             rule_index += 1
 
-        for column_index, min_good, at_zero, at_one in (
-            (2, True, False, False), (3, True, False, False), (4, True, False, False),
-            (5, False, True, False), (8, False, True, False), (9, False, False, False),
-            (10, False, False, False), (11, False, False, False), (12, False, True, False),
-            (13, False, False, True), (14, False, False, True), (15, True, False, False),
-            (16, False, True, False), (17, False, False, False), (18, False, False, False),
-        ):
-            if column_index < column_count:
-                add_gradient(column_index, min_good, at_zero, at_one)
+        # Привязываем градиент по имени заголовка, а не жёсткому индексу колонки (схема расширяется безопасно).
+        header_gradient_specs = {
+            "Судья 2: RMSE (%)": (True, False, False),
+            "Судья 2: MSE_ln": (True, False, False),
+            "Скорость (с)": (True, False, False),
+            "Судья 1: Скор [0..1]": (False, False, False),
+            "Судья 1: Bias (дБ)": (False, True, False),
+            "Судья 1: d_rho": (False, True, False),
+            "Оценка взглядов L": (False, False, False),
+            "ENL": (False, False, False),
+            "EPI": (False, False, True),
+            "Bias (дБ)": (False, True, False),
+            "SSI": (True, False, False),
+            "SMPI": (True, False, False),
+            "Var(r)": (True, False, False),
+            "Moran's I": (False, True, False),
+            "VH: Скор Судьи 1": (False, False, False),
+            "VH: Bias (дБ)": (False, True, False),
+            "PSNR (дБ)": (False, False, False),
+            "SSIM": (False, False, False),
+        }
+        for column_index, header in enumerate(headers):
+            spec = header_gradient_specs.get(str(header))
+            if spec is not None:
+                add_gradient(column_index, *spec)
     else:
         for column_index, header in enumerate(headers):
             if str(header).lower() not in ("judge1_status", "default_status", "best_status"):
@@ -250,6 +267,7 @@ def _format_requests(sheet_id: int, title: str, rows: Sequence[Sequence[Any]]) -
                              "startColumnIndex": column_index, "endColumnIndex": column_index + 1}
             for status, color in (
                 ("PASS", {"red": 0.78, "green": 0.93, "blue": 0.80}),
+                ("MIXED", {"red": 0.84, "green": 0.90, "blue": 0.98}),
                 ("OVER_SMOOTH", {"red": 1.0, "green": 0.97, "blue": 0.78}),
                 ("UNDER_SMOOTH", {"red": 1.0, "green": 0.97, "blue": 0.78}),
                 ("BIAS_FAIL", {"red": 0.97, "green": 0.76, "blue": 0.76}),

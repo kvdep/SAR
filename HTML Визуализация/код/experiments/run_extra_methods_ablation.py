@@ -43,6 +43,7 @@ if HERE not in sys.path:
 from filter_registry import FilterRegistry
 import filters_proposed
 import filters_suite
+from filter_registry import aggregate_judge1_summary
 from run_filter_ablation import (
     METRIC_COLUMNS,
     SCENE_IDS,
@@ -51,6 +52,7 @@ from run_filter_ablation import (
     _atomic_write_json,
     _crop_center,
     _git_commit,
+    _load_ref2_vh,
     _load_season_data,
     _metric_values,
     _run_id,
@@ -66,8 +68,9 @@ EXTRA_DETAIL_FIELDS = (
 
 EXTRA_BEST_FIELDS = (
     "run_id", "git_commit", "filter_id", "filter_name", "category",
-    "default_status", "default_rmse_pct", "default_mse_ln", "default_enl", "default_epi", "default_d_rho", "default_bias_db",
-    "best_params_json", "best_scope", "best_status", "best_pass_count",
+    "default_status", "default_judge1_score", "default_vh_judge1_score",
+    "default_rmse_pct", "default_mse_ln", "default_enl", "default_epi", "default_d_rho", "default_bias_db",
+    "best_params_json", "best_scope", "best_status", "best_pass_count", "best_judge1_score", "best_vh_judge1_score",
     "best_rmse_pct", "best_mse_ln", "best_enl", "best_epi", "best_d_rho", "best_bias_db",
     "delta_rmse_pct", "delta_enl", "improvement_note",
 )
@@ -203,14 +206,17 @@ def _build_best_rows(run_id: str, commit: str, summary_rows: Sequence[Mapping[st
         candidates = full_scene_items or items
         default_row = next((x for x in candidates if str(x["is_default"]).lower() == "true" or x["is_default"] is True), candidates[0])
 
-        def sort_key(item: Mapping[str, Any]) -> Tuple[int, float, float]:
-            pass_cnt = int(item["judge1_pass_count"])
-            rmse = float(item["judge2_rmse_pct_mean"])
-            # Приоритет: хотя бы 1 PASS и выше pass_count, затем минимальный RMSE (при отсутствии EXPLODE)
+        def sort_key(item: Mapping[str, Any]) -> Tuple[int, float, int, float]:
+            # Ранжируем конфигурации по непрерывному скору Судьи 1 (`judge1_score_mean` in [0, 1]),
+            # а не только по пороговому PASS-count, чтобы исключить искусственные скачки на границе
+            # допусков и наказывать за RATIO_EXPLODE.
             status_counts = json.loads(str(item["judge1_status_counts"]))
             explode_cnt = int(status_counts.get("RATIO_EXPLODE", 0))
-            has_pass = 0 if pass_cnt > 0 else 1
-            return (has_pass, -pass_cnt, explode_cnt, rmse)
+            pass_cnt = int(item["judge1_pass_count"])
+            score = item.get("judge1_score_mean")
+            score_val = float(score) if score not in (None, "") else (pass_cnt / 8.0)
+            rmse = float(item["judge2_rmse_pct_mean"])
+            return (1 if explode_cnt > 0 else 0, -round(score_val, 6), -pass_cnt, rmse)
 
         best = min(candidates, key=sort_key)
         def_rmse = float(default_row["judge2_rmse_pct_mean"])
@@ -218,15 +224,32 @@ def _build_best_rows(run_id: str, commit: str, summary_rows: Sequence[Mapping[st
         def_enl = float(default_row["enl_mean"])
         best_enl = float(best["enl_mean"])
 
-        def modal_status(item: Mapping[str, Any]) -> str:
-            counts = json.loads(str(item["judge1_status_counts"]))
-            return max(counts.items(), key=lambda kv: (kv[1], kv[0]))[0]
+        def _score_of(item: Mapping[str, Any], key: str = "judge1_score_mean") -> float:
+            raw_v = item.get(key)
+            if raw_v not in (None, ""):
+                return float(raw_v)
+            if key == "judge1_score_mean":
+                return float(item["judge1_pass_count"]) / max(1, int(item.get("completed_runs") or 8))
+            return 0.0
 
-        def_status = modal_status(default_row)
-        best_status = modal_status(best)
+        def _status_of(item: Mapping[str, Any]) -> str:
+            if item.get("judge1_status"):
+                return str(item["judge1_status"])
+            counts = json.loads(str(item["judge1_status_counts"]))
+            expanded = [str(k) for k, v in counts.items() for _ in range(int(v))]
+            return str(aggregate_judge1_summary(expanded)["judge1_status"])
+
+        def_score = _score_of(default_row, "judge1_score_mean")
+        best_score = _score_of(best, "judge1_score_mean")
+        def_vh_score = _score_of(default_row, "vh_judge1_score_mean")
+        best_vh_score = _score_of(best, "vh_judge1_score_mean")
+        def_status = _status_of(default_row)
+        best_status = _status_of(best)
         note_parts = []
+        if best_score > def_score + 0.01:
+            note_parts.append(f"Score {def_score:.3f}->{best_score:.3f}")
         if int(best["judge1_pass_count"]) > int(default_row["judge1_pass_count"]):
-            note_parts.append(f"PASS {default_row['judge1_pass_count']}-> {best['judge1_pass_count']}/8")
+            note_parts.append(f"PASS {default_row['judge1_pass_count']}->{best['judge1_pass_count']}/8")
         if best_rmse < def_rmse:
             note_parts.append(f"RMSE {best_rmse - def_rmse:+.2f}%")
         if best_enl > def_enl:
@@ -239,6 +262,8 @@ def _build_best_rows(run_id: str, commit: str, summary_rows: Sequence[Mapping[st
             "filter_name": default_row["filter_name"],
             "category": default_row["category"],
             "default_status": def_status,
+            "default_judge1_score": def_score,
+            "default_vh_judge1_score": def_vh_score,
             "default_rmse_pct": def_rmse,
             "default_mse_ln": float(default_row["judge2_mse_ln_mean"]),
             "default_enl": def_enl,
@@ -249,6 +274,8 @@ def _build_best_rows(run_id: str, commit: str, summary_rows: Sequence[Mapping[st
             "best_scope": best["scope"],
             "best_status": best_status,
             "best_pass_count": int(best["judge1_pass_count"]),
+            "best_judge1_score": best_score,
+            "best_vh_judge1_score": best_vh_score,
             "best_rmse_pct": best_rmse,
             "best_mse_ln": float(best["judge2_mse_ln_mean"]),
             "best_enl": best_enl,
@@ -269,7 +296,7 @@ def _write_extra_summaries(output_dir: str, run_id: str, commit: str, device_nam
     fields = (
         "run_id", "git_commit", "device", "filter_id", "filter_name", "category", "scope",
         "is_default", "params_json", "crop_px",
-        "scene_count", "completed_runs", "skipped_runs", "judge1_pass_count", "judge1_pass_rate", "judge1_status_counts",
+        "scene_count", "completed_runs", "skipped_runs", "judge1_status", "judge1_pass_count", "judge1_pass_rate", "judge1_status_counts",
     ) + tuple(f"{metric}_{stat}" for metric in SUMMARY_METRICS for stat in ("mean", "median", "std"))
     _atomic_write_csv(os.path.join(output_dir, "extra_methods_summary.csv"), groups, fields)
 
@@ -314,13 +341,15 @@ def main() -> None:
     detail_path = os.path.join(output_dir, "extra_methods_detail.csv")
     try:
         for sc_idx, scene_id in enumerate(SCENE_IDS, 1):
-            _, vv, vh, gt, ref2, *_ = _load_season_data(scene_id, "spring")
+            (scene_obj, vv, vh, gt, ref2, _, _, _, _, reference_season, _) = _load_season_data(scene_id, "spring")
+            ref2_vh = _load_ref2_vh(scene_obj, reference_season, vv.shape)
             for filter_id, scope, crop_px, kw in configs:
                 spec = FilterRegistry.get(filter_id)
                 in_vv = _crop_center(vv, crop_px) if crop_px else vv
                 in_vh = _crop_center(vh, crop_px) if crop_px else vh
                 in_gt = _crop_center(gt, crop_px) if crop_px and gt is not None else gt
                 in_ref2 = _crop_center(ref2, crop_px) if crop_px and ref2 is not None else ref2
+                in_ref2_vh = _crop_center(ref2_vh, crop_px) if crop_px and ref2_vh is not None else ref2_vh
 
                 exec_kw = dict(kw)
                 if filter_id == "restormer":
@@ -328,7 +357,7 @@ def main() -> None:
                     exec_kw["batch_size"] = 256 if int(kw.get("patch_size", 48)) < 64 else 64
 
                 started = time.perf_counter()
-                out_vv, _ = spec.execute(in_vv, in_vh, **exec_kw)
+                out_vv, out_vh = spec.execute(in_vv, in_vh, **exec_kw)
                 if spec.is_gpu and torch.cuda.is_available():
                     torch.cuda.synchronize()
                 elapsed = time.perf_counter() - started
@@ -349,7 +378,10 @@ def main() -> None:
                     "run_status": "OK",
                     "elapsed_seconds": elapsed,
                 }
-                row.update(_metric_values(in_vv, out_vv, in_gt, in_ref2))
+                row.update(_metric_values(
+                    in_vv, out_vv, in_gt, in_ref2,
+                    raw_vh=in_vh, filt_vh=out_vh, ref2_vh=in_ref2_vh,
+                ))
                 rows.append(row)
 
             _atomic_write_csv(detail_path, rows, EXTRA_DETAIL_FIELDS)

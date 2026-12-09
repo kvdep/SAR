@@ -17,11 +17,11 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 from benchmark_sorting import prepare_benchmark_rows
 
-# Совпадает с SCENE_TITLES из execute_sheet_update.py
+# Совпадает с SCENE_TITLES из execute_sheet_update.py (суффикс GT убран: vv_gt/vh_gt на реальных сценах не существует)
 SCENE_TITLES = {
-    "benevento": "Холмы и агроландшафт — Беневенто (GT)",
-    "rome": "Плотная застройка — Рим (GT)",
-    "serre_poncon": "Водохранилище и Альпы — Сер-Понсон (GT)",
+    "benevento": "Холмы и агроландшафт — Беневенто",
+    "rome": "Плотная застройка — Рим",
+    "serre_poncon": "Водохранилище и Альпы — Сер-Понсон",
     "forest": "Бореальный лес — Тверская область",
     "city": "Мегаполис и река — Москва СЗАО",
     "water": "Морская акватория — Черное море",

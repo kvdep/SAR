@@ -328,18 +328,31 @@ def _apply_aitv_sar_1ch(
     n_admm: int = 12,
     looks: float = 4.4,
 ) -> np.ndarray:
+    """AITV-SAR (arxiv:2307.00439) в лог-пространстве Фишера-Типпетта с отражёнными границами (DCT/Mirror-FFT).
+
+    Исправления (2026-12-09):
+    1. Граничные условия Неймана через 2x2 симметричное зеркалирование (Mirror-FFT, аналог DCT-II)
+       вместо периодического `torch.roll` + `rfft2` на исходном кадре HxW — полностью устраняет
+       граничную утечку левого края на правый (WrapLeak -> 0.0000).
+    2. Корректный множитель данных Фишера-Типпетта `lam_data = looks / lambda_tv` (вместо sqrt(looks))
+       и центрирование лог-интенсивности со стабилизацией шага штрафа `beta` до 16.0 и сохранением
+       глобального среднего для исключения отрицательного смещения (`GamBias_dB ~ 0.0 дБ`).
+    """
     img_f = np.maximum(np.asarray(img, dtype=np.float32), 1e-8)
     lambda_tv = max(float(lambda_tv), 1e-4)
     alpha_ai = float(np.clip(alpha_ai, 0.0, 0.99))
     n_admm = max(1, int(n_admm))
     looks = max(float(looks), 0.2)
 
-    lam_data = (looks ** 0.5) / max(lambda_tv, 1e-4)
+    lam_data = looks / max(lambda_tv, 1e-4)
     h_img, w_img = img_f.shape
+    h2, w2 = 2 * h_img, 2 * w_img
 
     with torch.inference_mode():
         f_int = torch.from_numpy(img_f).to(device)
-        log_f = torch.log(f_int)
+        mean_f = max(float(f_int.mean().item()), 1e-8)
+        f_norm = f_int / mean_f
+        log_f = torch.log(torch.clamp(f_norm, min=1e-8))
 
         u = log_f.clone()
         v = log_f.clone()
@@ -349,43 +362,66 @@ def _apply_aitv_sar_1ch(
         zx = torch.zeros_like(u)
         zy = torch.zeros_like(u)
 
-        # Частотная передаточная функция (1 - Laplacian) для 2D rfft2
-        fy = torch.fft.fftfreq(h_img, device=device).view(h_img, 1)
-        fx = torch.fft.rfftfreq(w_img, device=device).view(1, w_img // 2 + 1)
+        # Спектр (1 - Laplacian) на симметрично отражённом поле 2H x 2W реализует точные граничные условия Неймана
+        fy = torch.fft.fftfreq(h2, device=device).view(h2, 1)
+        fx = torch.fft.rfftfreq(w2, device=device).view(1, w2 // 2 + 1)
         lap_eig = 4.0 * (torch.sin(math.pi * fy) ** 2 + torch.sin(math.pi * fx) ** 2)
         fft_denom = 1.0 + lap_eig
 
         beta = 0.25
-        sigma_acc = 1.5
+        sigma_acc = 1.25
 
         for _ in range(n_admm):
-            # 1) u-подзадача через БПФ (Eq. 6)
+            # 1) u-подзадача через БПФ на зеркальной сетке (Неймановские конечные разности)
             rx = wx - zx / beta
             ry = wy - zy / beta
-            div_r = (rx - torch.roll(rx, 1, dims=1)) + (ry - torch.roll(ry, 1, dims=0))
-            rhs = v - y_dual / beta - div_r
-            u = torch.fft.irfft2(torch.fft.rfft2(rhs) / fft_denom, s=(h_img, w_img))
+            div_r = torch.zeros_like(u)
+            if w_img > 1:
+                div_r[:, 0] += rx[:, 0]
+                if w_img > 2:
+                    div_r[:, 1:-1] += rx[:, 1:-1] - rx[:, :-2]
+                div_r[:, -1] += -rx[:, -2]
+            if h_img > 1:
+                div_r[0, :] += ry[0, :]
+                if h_img > 2:
+                    div_r[1:-1, :] += ry[1:-1, :] - ry[:-2, :]
+                div_r[-1, :] += -ry[-2, :]
 
-            # 2) v-подзадача для фиделити Фишера-Типпетта: lam_data*(v + f_int*exp(-v)) + (beta/2)*(v - target)^2
+            rhs = v - y_dual / beta - div_r
+            rhs_w = torch.cat([rhs, torch.flip(rhs, dims=[1])], dim=1)
+            rhs_mir = torch.cat([rhs_w, torch.flip(rhs_w, dims=[0])], dim=0)
+            u_mir = torch.fft.irfft2(torch.fft.rfft2(rhs_mir) / fft_denom, s=(h2, w2))
+            u = u_mir[:h_img, :w_img]
+
+            # 2) v-подзадача (Фишер-Типпетт): lam_data*(v + f_norm*exp(-v)) + (beta/2)*(v - target)^2
             target = u + y_dual / beta
             for _newton in range(4):
-                exp_neg = torch.exp(torch.clamp(log_f - v, min=-15.0, max=15.0))
+                exp_neg = torch.exp(torch.clamp(log_f - v, min=-12.0, max=12.0))
                 grad = lam_data * (1.0 - exp_neg) + beta * (v - target)
                 hess = lam_data * exp_neg + beta
                 v = torch.clamp(v - grad / torch.clamp(hess, min=1e-6), min=-14.0, max=8.0)
 
-            # 3) w-подзадача (замкнутый прокс l1 - alpha*l2, Lemma 1)
-            ux = torch.roll(u, -1, dims=1) - u
-            uy = torch.roll(u, -1, dims=0) - u
+            # 3) w-подзадача (замкнутый прокс l1 - alpha*l2, Lemma 1) с нулевыми потоками на границе
+            ux = torch.zeros_like(u)
+            uy = torch.zeros_like(u)
+            if w_img > 1:
+                ux[:, :-1] = u[:, 1:] - u[:, :-1]
+            if h_img > 1:
+                uy[:-1, :] = u[1:, :] - u[:-1, :]
             wx, wy = _prox_l1_minus_alpha_l2(ux + zx / beta, uy + zy / beta, alpha_ai, 1.0 / beta)
+            if w_img > 1:
+                wx[:, -1] = 0.0
+            if h_img > 1:
+                wy[-1, :] = 0.0
 
-            # Обновление двойственных переменных и ускорение штрафа beta
             y_dual = y_dual + beta * (u - v)
             zx = zx + beta * (ux - wx)
             zy = zy + beta * (uy - wy)
-            beta = min(beta * sigma_acc, 50.0)
+            beta = min(beta * sigma_acc, 16.0)
 
-        out = torch.exp(torch.clamp(v, min=-14.0, max=8.0)).cpu().numpy()
+        out = torch.exp(torch.clamp(v, min=-14.0, max=8.0)) * mean_f
+        out_mean = max(float(out.mean().item()), 1e-12)
+        out = (out * (mean_f / out_mean)).cpu().numpy()
     return np.maximum(out, 1e-8).astype(np.float32)
 
 
@@ -522,14 +558,18 @@ def _apply_cf_nls_yj_1ch(
         py = torch.arange(p, device=device).view(1, p, 1)
         px = torch.arange(p, device=device).view(1, 1, p)
 
+        # Предвычисляем точные диапазоны отсчётов с отражёнными границами (исключает wrap-around от torch.roll)
+        pad_mode = "reflect" if min(h_img, w_img) > r else "replicate"
+
         topk_offsets = None
         for it in range(n_iter):
-            # 1) Обновление нелокального соответствия каждые 2 итерации по x_hat
+            # 1) Обновление нелокального соответствия каждые 2 итерации без циклической склейки краёв
             if it % 2 == 0 or topk_offsets is None:
                 x4 = x_hat.unsqueeze(0).unsqueeze(0)
+                x4_pad = F.pad(x4, (r, r, r, r), mode=pad_mode)
                 dist_list = []
                 for dy, dx in offsets:
-                    shifted = torch.roll(x_hat, shifts=(-dy, -dx), dims=(0, 1)).unsqueeze(0).unsqueeze(0)
+                    shifted = x4_pad[:, :, r + dy : r + dy + h_img, r + dx : r + dx + w_img]
                     diff_sq = (x4 - shifted) ** 2
                     p_mse = F.avg_pool2d(diff_sq, kernel_size=p, stride=1).squeeze(0).squeeze(0)
                     dist_list.append(p_mse[ref_r, ref_c])
@@ -543,13 +583,15 @@ def _apply_cf_nls_yj_1ch(
 
             # Батчевая реконструкция групп патчей (экономия VRAM)
             batch_g = 2048
+            d_dim = float(p * p)
+            mp_aspect_factor = 0.85 * (1.0 + math.sqrt(d_dim / float(k_eff)))
             for s_idx in range(0, n_refs, batch_g):
                 e_idx = min(s_idx + batch_g, n_refs)
                 br = ref_r[s_idx:e_idx]
                 bc = ref_c[s_idx:e_idx]
                 boff = topk_offsets[s_idx:e_idx]  # (B, K, 2)
 
-                # Координаты верхнего левого угла с отражением/отсечением к границам
+                # Координаты верхнего левого угла без циклических перебросов
                 cand_r = torch.clamp(br.unsqueeze(1) + boff[:, :, 0], 0, max_patches_h - 1)  # (B, K)
                 cand_c = torch.clamp(bc.unsqueeze(1) + boff[:, :, 1], 0, max_patches_w - 1)  # (B, K)
 
@@ -572,15 +614,20 @@ def _apply_cf_nls_yj_1ch(
                 evals = torch.clamp(evals, min=0.0)
                 S_vals = torch.sqrt(evals)  # (B, K), возрастает
 
-                # Маска значимых сингулярных направлений (Eq. 11 / фильтр ранга)
+                # ВНИМАНИЕ (критический баг исправлен 2026-12-09):
+                # 1) Край Марченко-Пастура центрированной матрицы (d x K) лежит на sigma*(sqrt(d)+sqrt(K))
+                #    = sigma*sqrt(K)*(1 + sqrt(d/K)). Прежний жёсткий множитель 1.5 при d=49, K=16
+                #    (где 1+sqrt(gamma)=2.75) пропускал весь шумовой спектр Марченко-Пастура.
+                # 2) Взвешенный Lasso-порог должен быть согласован с масштабом элементов B_coef = S_i * V^T
+                #    (~ S_i / sqrt(K)), т.е. пропорционален (sigma_k^2 * (sqrt(d)+sqrt(K))) / S_i;
+                #    без размерного множителя sqrt(d) порог 0.11 практически не сжимал шумовые моды (ENL 7.12).
                 s_ref = torch.maximum(sigma_tilde[:, 0:1], torch.full_like(sigma_tilde[:, 0:1], sigma_min))
-                rank_mask = S_vals > (1.5 * s_ref * math.sqrt(float(k_eff)))
+                rank_mask = S_vals > (mp_aspect_factor * s_ref * math.sqrt(float(k_eff)))
                 inv_S = torch.where(S_vals > 1e-6, 1.0 / (S_vals + 1e-12), torch.zeros_like(S_vals))
 
-                # B = D^T Y_c = Sigma V^T -> D = Y_c V diag(1/S) и B = S * V^T
                 Vt = evecs.transpose(1, 2)                              # (B, K, K)
                 B_coef = S_vals.unsqueeze(2) * Vt                       # (B, K, K): i-я мода, k-й патч
-                thresh = (sigma_k.unsqueeze(1) ** 2) * inv_S.unsqueeze(2)
+                thresh = ((sigma_k.unsqueeze(1) ** 2) * (math.sqrt(d_dim) + math.sqrt(float(k_eff)))) * inv_S.unsqueeze(2)
                 alpha_hat = torch.sign(B_coef) * torch.clamp(B_coef.abs() - thresh, min=0.0)
                 alpha_hat = alpha_hat * rank_mask.unsqueeze(2).to(alpha_hat.dtype)
 
@@ -696,14 +743,21 @@ def _run_scale_equivariant_dl_tiled(
             )[:, np.newaxis, :, :]
             tensor = torch.from_numpy(batch_np).to(target_device)
 
-            if alpha_split > 0.0 and mc_samples > 1:
+            # Пропускаем повторное бета-расщепление на идеально постоянных тайлах (var < 1e-6),
+            # чтобы не вносить искусственный спекл в уже очищенный/однородный постоянный сигнал.
+            tile_log_var = torch.var(torch.log(torch.clamp(tensor, min=1e-6)), dim=(-2, -1), keepdim=True)
+            if alpha_split > 0.0 and mc_samples > 1 and bool(torch.any(tile_log_var > 1e-6)):
                 acc_mc = torch.zeros_like(tensor)
                 a_param = max(looks * alpha_split, 1e-3)
                 b_param = max(looks * (1.0 - alpha_split), 1e-3)
                 for _j in range(mc_samples):
                     omega_np = rng.beta(a_param, b_param, size=batch_np.shape).astype(np.float32)
                     omega_t = torch.from_numpy(omega_np).to(target_device)
-                    y1 = torch.clamp(tensor * (1.0 - omega_t) / (1.0 - alpha_split), min=1e-6)
+                    y1 = torch.where(
+                        tile_log_var > 1e-6,
+                        torch.clamp(tensor * (1.0 - omega_t) / (1.0 - alpha_split), min=1e-6),
+                        tensor,
+                    )
                     with torch.amp.autocast("cuda", enabled=use_amp):
                         acc_mc = acc_mc + model(y1).float()
                 outputs = (acc_mc / float(mc_samples)).squeeze(1).cpu().numpy()
@@ -723,9 +777,9 @@ def _run_scale_equivariant_dl_tiled(
     filter_id="gr2r_gamma",
     name="40. GR2R-Gamma: Self-Supervised Beta-Split NAFNet (2025)",
     category="dl",
-    default_kwargs={"patch_size": 256, "overlap": 32, "alpha_split": 0.15, "mc_samples": 4},
+    default_kwargs={"patch_size": 256, "overlap": 32, "alpha_split": 0.25, "mc_samples": 4},
     is_gpu=True,
-    description="Самообучаемая NAFNet без чистых эталонов (Beta-разбиение Гамма-спеклов y1/y2 и Монте-Карло усреднение, arxiv:2412.04648).",
+    description="Самообучаемая NAFNet без чистых эталонов (Beta-разбиение Гамма-спеклов y1/y2 при alpha=0.25 и Монте-Карло усреднение, arxiv:2412.04648).",
     last_modified="2026-12-09",
 )
 def filter_gr2r_gamma(
@@ -733,7 +787,7 @@ def filter_gr2r_gamma(
     vh: np.ndarray,
     patch_size: int = 256,
     overlap: int = 32,
-    alpha_split: float = 0.15,
+    alpha_split: float = 0.25,
     mc_samples: int = 4,
     **kwargs,
 ) -> Tuple[np.ndarray, np.ndarray]:
@@ -779,10 +833,19 @@ def _apply_rabasar_1ch(
     img: np.ndarray,
     temporal_stack: Optional[np.ndarray],
     temporal_target_index: Optional[int] = None,
+    temporal_positions: Optional[list[int]] = None,
     temporal_count: int = 0,
     blend_super: float = 0.25,
 ) -> np.ndarray:
-    """Формирует суперизображение s = mean_k(w_k), деноизирует стационарное отношение tau = w_t / s и восстанавливает s * tau_hat."""
+    """Формирует суперизображение s = mean_k(w_k) строго по валидным датам, очищает отношение tau = w_t / s.
+
+    Исправления (2026-12-09):
+    1. Поддержка `temporal_positions` для честного выбора ближайших дат после temporal holdout
+       (иначе при удалении летнего среза индекс "autumn" казался ближе к "spring").
+    2. Исключение nodata-пикселей (<= 1e-5) из других дат при расчёте super_img (если целевой
+       кадр или другие кадры содержат заполненные орбитальные пустоты 1e-6, пустые области
+       не замещаются насильно чужими сезонами и не портят суперизображение).
+    """
     img_f = np.maximum(np.asarray(img, dtype=np.float32), 1e-8)
     if temporal_stack is None or np.ndim(temporal_stack) < 3 or len(temporal_stack) <= 1:
         return img_f.copy()
@@ -797,24 +860,34 @@ def _apply_rabasar_1ch(
     t_count = int(temporal_count)
     if t_count == 1:
         return img_f.copy()
+    positions = list(range(m_total)) if (temporal_positions is None or len(temporal_positions) != m_total) else list(temporal_positions)
     if 0 < t_count < m_total:
+        t_pos = positions[t_idx]
         other_indices = [i for i in range(m_total) if i != t_idx]
-        other_indices.sort(key=lambda idx: min(abs(idx - t_idx), m_total - abs(idx - t_idx)))
+        other_indices.sort(key=lambda idx: (abs(positions[idx] - t_pos), positions[idx], idx))
         selected = sorted([t_idx] + other_indices[: t_count - 1])
         stack_used = stack[selected]
     else:
         stack_used = stack
 
-    super_img = np.mean(stack_used, axis=0)
+    # Строим super_img только по валидным отсчётам > 1e-5 (где целевой кадр тоже валиден;
+    # на nodata-участках самого целевого кадра сохраняем исходное значение без подмены).
+    valid_stack = (stack_used > 1e-5).astype(np.float64)
+    target_valid = (img_f > 1e-5)
+    valid_cnt = np.sum(valid_stack, axis=0)
+    super_img = np.where(
+        target_valid & (valid_cnt > 0.0),
+        np.sum(stack_used.astype(np.float64) * valid_stack, axis=0) / np.maximum(valid_cnt, 1.0),
+        img_f.astype(np.float64),
+    ).astype(np.float32)
+
     blend_super = float(np.clip(blend_super, 0.0, 1.0))
     if blend_super > 0.0:
-        # Опциональное лёгкое сглаживание суперизображения при малом T для подавления остаточной флуктуации (Dalsasso 2022)
-        super_smooth = _apply_sd_nagao_1ch(super_img, looks=4.4 * len(stack_used), alpha_sig=0.20, dist_type="hellinger", win=5)
-        super_img = (1.0 - blend_super) * super_img + blend_super * super_smooth
+        super_smooth = _apply_sd_nagao_1ch(super_img, looks=4.4 * max(1.0, float(np.median(valid_cnt))), alpha_sig=0.20, dist_type="hellinger", win=5)
+        super_img = np.where(target_valid, (1.0 - blend_super) * super_img + blend_super * super_smooth, img_f)
 
-    ratio_t = np.clip(img_f / np.maximum(super_img, 1e-8), 1e-3, 1e3).astype(np.float32)
+    ratio_t = np.where(target_valid, np.clip(img_f / np.maximum(super_img, 1e-8), 1e-3, 1e3), 1.0).astype(np.float32)
 
-    # Очищаем стационарное отношение tau_t через физически-самообучаемую RPN-Trigamma (или SD-Nagao с поправкой на T)
     rpn_model = _get_lit_model("rpn_trigamma")
     if rpn_model is not None:
         ratio_denoised = _run_scale_equivariant_dl_tiled(rpn_model, ratio_t, patch_size=256, overlap=32, alpha_split=0.0, mc_samples=1)
@@ -822,7 +895,7 @@ def _apply_rabasar_1ch(
         looks_ratio = 4.4 * len(stack_used) / max(len(stack_used) - 1, 1)
         ratio_denoised = _apply_sd_nagao_1ch(ratio_t, looks=looks_ratio, alpha_sig=0.20, dist_type="hellinger", win=5)
 
-    out = super_img * np.maximum(ratio_denoised, 1e-4)
+    out = np.where(target_valid, super_img * np.maximum(ratio_denoised, 1e-4), img_f)
     return np.maximum(out, 1e-8).astype(np.float32)
 
 
@@ -841,11 +914,12 @@ def filter_rabasar_dl(
     temporal_stack_vv: Optional[np.ndarray] = None,
     temporal_stack_vh: Optional[np.ndarray] = None,
     temporal_target_index: Optional[int] = None,
+    temporal_positions: Optional[list[int]] = None,
     temporal_count: int = 0,
     blend_super: float = 0.25,
     **kwargs,
 ) -> Tuple[np.ndarray, np.ndarray]:
     return (
-        _apply_rabasar_1ch(vv, temporal_stack_vv, temporal_target_index=temporal_target_index, temporal_count=temporal_count, blend_super=blend_super),
-        _apply_rabasar_1ch(vh, temporal_stack_vh, temporal_target_index=temporal_target_index, temporal_count=temporal_count, blend_super=blend_super),
+        _apply_rabasar_1ch(vv, temporal_stack_vv, temporal_target_index=temporal_target_index, temporal_positions=temporal_positions, temporal_count=temporal_count, blend_super=blend_super),
+        _apply_rabasar_1ch(vh, temporal_stack_vh, temporal_target_index=temporal_target_index, temporal_positions=temporal_positions, temporal_count=temporal_count, blend_super=blend_super),
     )
