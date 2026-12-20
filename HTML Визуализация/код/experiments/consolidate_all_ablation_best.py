@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import argparse
 import csv
 import json
 import math
@@ -23,6 +24,7 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
 from filter_registry import FilterRegistry, aggregate_judge1_summary
+import filters_literature_315
 import filters_proposed
 import filters_suite
 from run_extra_methods_ablation import _params_str
@@ -226,85 +228,145 @@ def _load_best_csv(best_csv_path: str, source_tag: str, registry: Mapping[str, A
     return out
 
 
+def _build_record_from_overall(
+    fid: str,
+    spec: Any,
+    ov: Mapping[str, Any],
+    all_scenes: Mapping[str, Mapping[str, Any]],
+    prev_best_kwargs_json: str | None = None,
+) -> Dict[str, Any]:
+    """Строит актуальную запись по 8 одноорбитным сценам из overall_average_eval_results.json."""
+    statuses = [
+        str(sc_map[fid].get("judge1_status", "N/A"))
+        for sc_map in all_scenes.values()
+        if isinstance(sc_map, Mapping) and fid in sc_map
+    ]
+    pass_cnt = sum(1 for st in statuses if st == "PASS")
+    status = str(ov.get("judge1_status", "N/A"))
+    score = _safe_float(ov.get("judge1_score"), 0.0) or 0.0
+    vh_score = _safe_float(ov.get("vh_judge1_score"), 0.0) or 0.0
+    rmse = _safe_float(ov.get("judge2_rmse_pct"), float("nan"))
+    mse = _safe_float(ov.get("judge2_mse_ln"), float("nan"))
+    enl = _safe_float(ov.get("enl"), float("nan"))
+    epi = _safe_float(ov.get("epi"), float("nan"))
+    d_rho = _safe_float(ov.get("judge1_d_rho"), float("nan"))
+    bias_db = _safe_float(ov.get("judge1_bias_db"), float("nan"))
+    def_kw_json = _params_str(spec.default_kwargs) if getattr(spec, "default_kwargs", None) else "{}"
+    best_kw_json = prev_best_kwargs_json or def_kw_json
+    note = (
+        "Исходный сигнал без параметров"
+        if fid == "raw"
+        else f"Актуальный одноорбитный прогон (8 сцен): Score={score:.3f}, PASS={pass_cnt}/{len(statuses) or 8}"
+    )
+    return {
+        "filter_id": fid,
+        "source_ablation": "baseline_raw" if fid == "raw" else "benchmark_single_orbit_49",
+        "default_kwargs_json": def_kw_json,
+        "default_status": status,
+        "default_judge1_score": score,
+        "default_vh_judge1_score": vh_score,
+        "default_rmse_pct": rmse,
+        "default_mse_ln": mse,
+        "default_enl": enl,
+        "default_epi": epi,
+        "default_d_rho": d_rho,
+        "default_bias_db": bias_db,
+        "best_kwargs_json": best_kw_json,
+        "best_status": status,
+        "best_pass_count": pass_cnt,
+        "best_judge1_score": score,
+        "best_vh_judge1_score": vh_score,
+        "best_rmse_pct": rmse,
+        "best_mse_ln": mse,
+        "best_enl": enl,
+        "best_epi": epi,
+        "best_d_rho": d_rho,
+        "best_bias_db": bias_db,
+        "delta_rmse_pct": 0.0,
+        "delta_enl": 0.0,
+        "improvement_note": note,
+    }
+
+
 def main() -> None:
+    parser = argparse.ArgumentParser(description="Консолидация сводки лучших параметров по всем методам SAR.")
+    parser.add_argument(
+        "--refresh-from-overall",
+        action="store_true",
+        help="Сформировать свежую сводку по 49 методам напрямую из актуального single-orbit overall_average_eval_results.json.",
+    )
+    args = parser.parse_args()
+
     ablation_root = os.path.join(PROJECT_DIR, "HTML Визуализация", "результаты_фильтрации", "ablation")
-    with open(os.path.join(ablation_root, "latest_run.json"), encoding="utf-8") as f:
-        qy_mer_manifest = json.load(f)
-    with open(os.path.join(ablation_root, "latest_extra_run.json"), encoding="utf-8") as f:
-        extra_manifest = json.load(f)
-    with open(os.path.join(ablation_root, "latest_remaining_run.json"), encoding="utf-8") as f:
-        rem_manifest = json.load(f)
-    lit_manifest_path = os.path.join(ablation_root, "latest_lit315_run.json")
-    lit_manifest = json.load(open(lit_manifest_path, encoding="utf-8")) if os.path.isfile(lit_manifest_path) else None
-
-    for tag, m in (("latest_run", qy_mer_manifest), ("latest_extra_run", extra_manifest), ("latest_remaining_run", rem_manifest)):
-        if m.get("status") != "complete":
-            raise RuntimeError(f"{tag} имеет статус {m.get('status')} вместо complete")
-    if lit_manifest is not None and lit_manifest.get("status") != "complete":
-        raise RuntimeError(f"latest_lit315_run имеет статус {lit_manifest.get('status')} вместо complete")
-
     with open(os.path.join(PROJECT_DIR, "overall_average_eval_results.json"), encoding="utf-8") as f:
         overall = json.load(f)
+    all_scenes_path = os.path.join(PROJECT_DIR, "all_scenes_eval_results.json")
+    all_scenes = json.load(open(all_scenes_path, encoding="utf-8")) if os.path.isfile(all_scenes_path) else {}
 
     registry = FilterRegistry.list_all()
     records: Dict[str, Dict[str, Any]] = {}
-    records["quegan_yu"] = _pick_qy_best(
-        os.path.join(PROJECT_DIR, qy_mer_manifest["output_dir"], "quegan_yu_summary.csv"),
-        registry["quegan_yu"].default_kwargs,
-    )
-    records["mer_extremedeep"] = _pick_merlin_best(
-        os.path.join(PROJECT_DIR, qy_mer_manifest["output_dir"], "merlin_summary.csv"),
-        registry["mer_extremedeep"].default_kwargs,
-    )
-    records.update(_load_best_csv(
-        os.path.join(PROJECT_DIR, extra_manifest["output_dir"], "extra_methods_best.csv"),
-        "ablation_extra_10",
-        registry,
-    ))
-    records.update(_load_best_csv(
-        os.path.join(PROJECT_DIR, rem_manifest["output_dir"], "remaining_methods_best.csv"),
-        "ablation_remaining_29",
-        registry,
-    ))
-    if lit_manifest is not None:
+
+    if args.refresh_from_overall:
+        # Сохраняем ранее найденные best_kwargs_json как подсказку, если они валидны, но все метрики берём строго из свежего single-orbit бенчмарка
+        prev_kwargs: Dict[str, str] = {}
+        prev_json_path = os.path.join(ablation_root, "all_42_methods_best.json")
+        if os.path.isfile(prev_json_path):
+            try:
+                prev_payload = json.load(open(prev_json_path, encoding="utf-8"))
+                for item in prev_payload.get("methods", []):
+                    if isinstance(item, Mapping) and item.get("filter_id") and item.get("best_kwargs_json"):
+                        prev_kwargs[str(item["filter_id"])] = str(item["best_kwargs_json"])
+            except Exception:
+                pass
+        for fid, spec in registry.items():
+            if fid not in overall:
+                raise RuntimeError(f"Метод '{fid}' отсутствует в overall_average_eval_results.json")
+            records[fid] = _build_record_from_overall(
+                fid, spec, overall[fid], all_scenes, prev_best_kwargs_json=prev_kwargs.get(fid)
+            )
+    else:
+        with open(os.path.join(ablation_root, "latest_run.json"), encoding="utf-8") as f:
+            qy_mer_manifest = json.load(f)
+        with open(os.path.join(ablation_root, "latest_extra_run.json"), encoding="utf-8") as f:
+            extra_manifest = json.load(f)
+        with open(os.path.join(ablation_root, "latest_remaining_run.json"), encoding="utf-8") as f:
+            rem_manifest = json.load(f)
+        lit_manifest_path = os.path.join(ablation_root, "latest_lit315_run.json")
+        lit_manifest = json.load(open(lit_manifest_path, encoding="utf-8")) if os.path.isfile(lit_manifest_path) else None
+
+        for tag, m in (("latest_run", qy_mer_manifest), ("latest_extra_run", extra_manifest), ("latest_remaining_run", rem_manifest)):
+            if m.get("status") != "complete":
+                raise RuntimeError(f"{tag} имеет статус {m.get('status')} вместо complete")
+        if lit_manifest is not None and lit_manifest.get("status") != "complete":
+            raise RuntimeError(f"latest_lit315_run имеет статус {lit_manifest.get('status')} вместо complete")
+
+        records["quegan_yu"] = _pick_qy_best(
+            os.path.join(PROJECT_DIR, qy_mer_manifest["output_dir"], "quegan_yu_summary.csv"),
+            registry["quegan_yu"].default_kwargs,
+        )
+        records["mer_extremedeep"] = _pick_merlin_best(
+            os.path.join(PROJECT_DIR, qy_mer_manifest["output_dir"], "merlin_summary.csv"),
+            registry["mer_extremedeep"].default_kwargs,
+        )
         records.update(_load_best_csv(
-            os.path.join(PROJECT_DIR, lit_manifest["output_dir"], "lit315_methods_best.csv"),
-            "ablation_lit315_7",
+            os.path.join(PROJECT_DIR, extra_manifest["output_dir"], "extra_methods_best.csv"),
+            "ablation_extra_10",
             registry,
         ))
+        records.update(_load_best_csv(
+            os.path.join(PROJECT_DIR, rem_manifest["output_dir"], "remaining_methods_best.csv"),
+            "ablation_remaining_29",
+            registry,
+        ))
+        if lit_manifest is not None:
+            records.update(_load_best_csv(
+                os.path.join(PROJECT_DIR, lit_manifest["output_dir"], "lit315_methods_best.csv"),
+                "ablation_lit315_7",
+                registry,
+            ))
 
-    raw_ov = overall["raw"]
-    raw_score = _safe_float(raw_ov.get("judge1_score"), 1.0 if raw_ov.get("judge1_status") == "PASS" else 0.0)
-    raw_vh_score = _safe_float(raw_ov.get("vh_judge1_score"), 0.0)
-    raw_pass_cnt = int(raw_ov.get("judge1_pass_count") or (8 if raw_ov.get("judge1_status") == "PASS" else 0))
-    records["raw"] = {
-        "filter_id": "raw",
-        "source_ablation": "baseline_raw",
-        "default_kwargs_json": "{}",
-        "default_status": raw_ov["judge1_status"],
-        "default_judge1_score": raw_score,
-        "default_vh_judge1_score": raw_vh_score,
-        "default_rmse_pct": float(raw_ov["judge2_rmse_pct"]),
-        "default_mse_ln": float(raw_ov["judge2_mse_ln"]),
-        "default_enl": float(raw_ov["enl"]),
-        "default_epi": float(raw_ov["epi"]),
-        "default_d_rho": float(raw_ov["judge1_d_rho"]),
-        "default_bias_db": float(raw_ov["judge1_bias_db"]),
-        "best_kwargs_json": "{}",
-        "best_status": raw_ov["judge1_status"],
-        "best_pass_count": raw_pass_cnt,
-        "best_judge1_score": raw_score,
-        "best_vh_judge1_score": raw_vh_score,
-        "best_rmse_pct": float(raw_ov["judge2_rmse_pct"]),
-        "best_mse_ln": float(raw_ov["judge2_mse_ln"]),
-        "best_enl": float(raw_ov["enl"]),
-        "best_epi": float(raw_ov["epi"]),
-        "best_d_rho": float(raw_ov["judge1_d_rho"]),
-        "best_bias_db": float(raw_ov["judge1_bias_db"]),
-        "delta_rmse_pct": 0.0,
-        "delta_enl": 0.0,
-        "improvement_note": "Исходный сигнал без параметров",
-    }
+        raw_ov = overall["raw"]
+        records["raw"] = _build_record_from_overall("raw", registry["raw"], raw_ov, all_scenes)
 
     missing = set(registry.keys()) - set(records.keys())
     if missing:
@@ -317,11 +379,18 @@ def main() -> None:
         rec["category"] = spec.category
         final_rows.append(rec)
 
+    def _safe_sort_val(v: Any, fb: float) -> float:
+        try:
+            fv = float(v)
+            return fv if math.isfinite(fv) else fb
+        except (TypeError, ValueError):
+            return fb
+
     final_rows.sort(key=lambda r: (
-        0 if r["best_status"] != "RATIO_EXPLODE" else 1,
-        -round(float(r.get("best_judge1_score") or 0.0), 6),
+        1 if r["best_status"] in ("RATIO_EXPLODE", "NAN_OUTPUT") else 0,
+        -round(_safe_sort_val(r.get("best_judge1_score"), 0.0), 6),
         -int(r["best_pass_count"]),
-        float(r["best_rmse_pct"]),
+        _safe_sort_val(r.get("best_rmse_pct"), 1e9),
         r["filter_id"],
     ))
 

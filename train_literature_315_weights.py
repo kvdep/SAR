@@ -39,7 +39,7 @@ if hasattr(sys.stdout, "reconfigure"):
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 CODE_DIR = os.path.join(BASE_DIR, "HTML Визуализация", "код")
-DATA_DIR = os.path.join(BASE_DIR, "HTML Визуализация", "temp", "data_cache")
+DATA_DIR = os.path.join(BASE_DIR, "data_cache")
 WEIGHTS_DIR = os.path.join(BASE_DIR, "HTML Визуализация", "веса")
 os.makedirs(WEIGHTS_DIR, exist_ok=True)
 sys.path.insert(0, CODE_DIR)
@@ -233,9 +233,8 @@ def train_rpn_trigamma(patches: np.ndarray, epochs: int = 60, batch_size: int = 
             y_np = patches[b_idx].copy()
             bs_cur = len(y_np)
 
-            # Реально реализуем 40% мультипликативную гамма-аугментацию (ранее существовал только комментарий).
-            # При перемножении исходного спекла L0 и дополнительного Гамма-спекла L_aug результирующее
-            # число взглядов равно L_eff = 1 / (1/L0 + 1/L_aug).
+            # При перемножении двух независимых Гамма-спеклов n1(L0) * n2(L_aug) их лог-кумулянты
+            # строго АДДИТИВНЫ: E[ln(n1*n2)] = mu(L0) + mu(L_aug), Var(ln(n1*n2)) = psi1(L0) + psi1(L_aug).
             mu_targets = np.full((bs_cur, 1), mu_ft_base, dtype=np.float32)
             var_targets = np.full((bs_cur, 1), var_ft_base, dtype=np.float32)
             for j in range(bs_cur):
@@ -243,9 +242,8 @@ def train_rpn_trigamma(patches: np.ndarray, epochs: int = 60, batch_size: int = 
                     l_aug = float(rng.choice((2.0, 3.0, 4.4)))
                     noise_aug = rng.gamma(shape=l_aug, scale=1.0 / l_aug, size=y_np[j].shape).astype(np.float32)
                     y_np[j] = np.maximum(y_np[j] * noise_aug, 1e-6)
-                    l_eff = 1.0 / (1.0 / looks + 1.0 / l_aug)
-                    mu_targets[j, 0] = float(special.digamma(l_eff) - math.log(l_eff))
-                    var_targets[j, 0] = float(special.polygamma(1, l_eff))
+                    mu_targets[j, 0] = mu_ft_base + float(special.digamma(l_aug) - math.log(l_aug))
+                    var_targets[j, 0] = var_ft_base + float(special.polygamma(1, l_aug))
 
             y_t = torch.from_numpy(y_np).to(device).unsqueeze(1)
             mu_t = torch.from_numpy(mu_targets).to(device)

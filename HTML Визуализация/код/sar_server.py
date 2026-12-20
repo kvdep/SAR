@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
 """Автономный сервер Sentinel-1 SAR с GPU-ускорением.
 Полностью инкапсулирован:
-1. Использует единый реестр FilterRegistry и модуль filters_suite для исполнения фильтров.
+1. Использует единый реестр FilterRegistry (все 49 методов) для исполнения фильтров.
 2. Использует единый реестр полигонов SCENES_REGISTRY и load_scene_rasters для загрузки данных.
-3. Полностью исключает дублирование архитектур нейросетей, весов и математических операторов.
+3. Защищён по безопасности: привязка 127.0.0.1, локальный CORS, скрытие путей ОС, лимиты POST/stages/iter.
 
 Запуск:
     python sar_server.py [порт, по умолчанию 8080]
@@ -25,40 +25,45 @@ import numpy as np
 from PIL import Image
 import torch
 
-sys.stdout.reconfigure(encoding='utf-8')
-
 # Подключение конфигурации и реестра
 try:
     from .config import (
         ROOT_DIR, DATA_DIR, DATA_CACHE_DIR, PAPER_DIR, WEIGHTS_DIR,
         RESULTS_DIR, HTML_DIR, SCENES_REGISTRY, load_scene_rasters,
-        get_available_temporal_keys
+        get_available_temporal_keys,
     )
     from .filter_registry import (
-        FilterRegistry, compute_metrics, array_to_webp_base64,
-        rgb_composite_webp_base64, array_to_png_base64, rgb_composite_base64
+        FilterRegistry, compute_metrics, array_to_png_base64, rgb_composite_base64,
     )
-    import filters_suite
-    import filters_proposed
+    import filters_suite  # noqa: F401
+    import filters_proposed  # noqa: F401
+    import filters_literature_315  # noqa: F401
     from .temporal_holdout import split_temporal_holdout
 except ImportError:
     from config import (
-        ROOT_DIR, DATA_DIR, DATA_CACHE_DIR, PAPER_DIR, WEIGHTS_DIR,
-        RESULTS_DIR, HTML_DIR, SCENES_REGISTRY, load_scene_rasters,
-        get_available_temporal_keys
+        PAPER_DIR, HTML_DIR, SCENES_REGISTRY, load_scene_rasters,
+        get_available_temporal_keys,
     )
     from filter_registry import (
-        FilterRegistry, compute_metrics, array_to_webp_base64,
-        rgb_composite_webp_base64, array_to_png_base64, rgb_composite_base64
+        FilterRegistry, compute_metrics, array_to_png_base64, rgb_composite_base64,
     )
-    import filters_suite
-    import filters_proposed
+    import filters_suite  # noqa: F401
+    import filters_proposed  # noqa: F401
+    import filters_literature_315  # noqa: F401
     from temporal_holdout import split_temporal_holdout
 
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-print(f"[СЕРВЕР] Вычислительное устройство: {device}")
-if torch.cuda.is_available():
-    print(f"[СЕРВЕР] Графический процессор: {torch.cuda.get_device_name(0)}")
+
+MAX_POST_BYTES = 1 * 1024 * 1024  # 1 MiB
+MAX_PIPELINE_STAGES = 12
+_ITER_KWARG_CAPS: Dict[str, int] = {
+    "n_iter": 100,
+    "K": 100,
+    "max_iter": 100,
+    "n_admm": 50,
+    "mc_samples": 16,
+    "max_tiles": 16384,
+}
 
 # Псевдонимы коротких кодов интерфейса к идентификаторам FilterRegistry
 ALIASES: Dict[str, str] = {
@@ -90,8 +95,6 @@ ALIASES: Dict[str, str] = {
     "rpca_s": "rpca_sparse",
 }
 
-# Кэш эталонных снимков из научных статей (arXiv)
-BENCH_CACHE: Dict[str, Dict[str, Any]] = {}
 BENCH_SPECS = {
     "vitale": {
         "raw": "Vitale_SAR_ResNet_p8_img0_256x256.png",
@@ -108,43 +111,54 @@ BENCH_SPECS = {
     "sim2real": {
         "raw": "Sim2Real_2026_p6_img1_308x308.png",
         "gt": "Sim2Real_2026_p6_img0_308x308.png",
-    }
+    },
 }
+BENCH_CACHE: Dict[str, Dict[str, Any]] = {}
 
-for b_id, b_info in BENCH_SPECS.items():
-    raw_p = os.path.join(PAPER_DIR, b_info["raw"])
-    gt_p = os.path.join(PAPER_DIR, b_info["gt"]) if b_info["gt"] else None
-    if os.path.exists(raw_p):
-        raw_arr = np.array(Image.open(raw_p).convert("L")).astype(np.float32) / 255.0
-        gt_arr = np.array(Image.open(gt_p).convert("L")).astype(np.float32) / 255.0 if (gt_p and os.path.exists(gt_p)) else None
-        BENCH_CACHE[b_id] = {"raw": raw_arr, "gt": gt_arr}
 
-print(f"[СЕРВЕР] Инициализирован кэш эталонов статей: {list(BENCH_CACHE.keys())}")
-print(f"[СЕРВЕР] Доступно полигонов в SCENES_REGISTRY: {len(SCENES_REGISTRY)}")
-print(f"[СЕРВЕР] Зарегистрировано фильтров в FilterRegistry: {len(FilterRegistry.list_all())}")
+def _ensure_bench_cache() -> Dict[str, Dict[str, Any]]:
+    """Ленивая загрузка эталонов статей (без побочных эффектов при import)."""
+    if BENCH_CACHE:
+        return BENCH_CACHE
+    for b_id, b_info in BENCH_SPECS.items():
+        raw_p = os.path.join(PAPER_DIR, b_info["raw"])
+        gt_p = os.path.join(PAPER_DIR, b_info["gt"]) if b_info["gt"] else None
+        if os.path.exists(raw_p):
+            raw_arr = np.array(Image.open(raw_p).convert("L")).astype(np.float32) / 255.0
+            gt_arr = np.array(Image.open(gt_p).convert("L")).astype(np.float32) / 255.0 if (gt_p and os.path.exists(gt_p)) else None
+            BENCH_CACHE[b_id] = {"raw": raw_arr, "gt": gt_arr}
+    return BENCH_CACHE
 
 
 _TEMPORAL_ARRAY_CACHE: Dict[str, Tuple[List[str], List[np.ndarray], List[np.ndarray]]] = {}
 
 
-def load_pipeline_temporal_stack(scene_id: str, scene_spec: Any, season: str, current_vv: np.ndarray, current_vh: np.ndarray):
-    """Оставляет следующий сезон вне фильтрационного стека как независимую ссылку Judge 2."""
+def load_pipeline_temporal_stack(
+    scene_id: str,
+    scene_spec: Any,
+    season: str,
+    current_vv: np.ndarray,
+    current_vh: np.ndarray,
+):
+    """Оставляет следующий сезон вне фильтрационного стека как независимую ссылку Judge 2 (VV и VH)."""
     if scene_id not in _TEMPORAL_ARRAY_CACHE:
-        names: List[str] = []
-        stack_vv: List[np.ndarray] = []
-        stack_vh: List[np.ndarray] = []
+        names_init: List[str] = []
+        stack_vv_init: List[np.ndarray] = []
+        stack_vh_init: List[np.ndarray] = []
         season_file = getattr(scene_spec, "seasons_file", "")
         if season_file and os.path.exists(season_file):
             with np.load(season_file) as season_data:
                 for name in ("winter", "spring", "summer", "autumn"):
                     key_vv, key_vh = f"{name}_vv", f"{name}_vh"
                     if key_vv in season_data and key_vh in season_data:
-                        names.append(name)
-                        stack_vv.append(season_data[key_vv].astype(np.float32))
-                        stack_vh.append(season_data[key_vh].astype(np.float32))
-        _TEMPORAL_ARRAY_CACHE[scene_id] = (names, stack_vv, stack_vh)
+                        names_init.append(name)
+                        stack_vv_init.append(season_data[key_vv].astype(np.float32))
+                        stack_vh_init.append(season_data[key_vh].astype(np.float32))
+        _TEMPORAL_ARRAY_CACHE[scene_id] = (names_init, stack_vv_init, stack_vh_init)
 
-    names, cached_vv, cached_vh = _TEMPORAL_ARRAY_CACHE[scene_id]
+    # Копируем список имён, чтобы не мутировать _TEMPORAL_ARRAY_CACHE при нестандартных сезонах!
+    cached_names, cached_vv, cached_vh = _TEMPORAL_ARRAY_CACHE[scene_id]
+    names = list(cached_names)
     stack_vv = [arr.copy() for arr in cached_vv]
     stack_vh = [arr.copy() for arr in cached_vh]
     if season not in names:
@@ -166,11 +180,12 @@ def load_pipeline_temporal_stack(scene_id: str, scene_spec: Any, season: str, cu
     aligned_vh[target_index] = current_vh.astype(np.float32, copy=True)
     input_names, reference_name = split_temporal_holdout(names, season)
     reference_vv = aligned_vv[names.index(reference_name)].copy() if reference_name is not None else None
+    reference_vh = aligned_vh[names.index(reference_name)].copy() if reference_name is not None else None
     input_vv = [aligned_vv[names.index(name)] for name in input_names]
     input_vh = [aligned_vh[names.index(name)] for name in input_names]
     temporal_positions = [names.index(name) for name in input_names]
     input_target_index = input_names.index(season)
-    return input_names, np.stack(input_vv), np.stack(input_vh), input_target_index, reference_vv, temporal_positions
+    return input_names, np.stack(input_vv), np.stack(input_vh), input_target_index, reference_vv, temporal_positions, reference_vh
 
 
 def pipeline_requires_temporal_stack(stages: List[Any]) -> bool:
@@ -186,6 +201,21 @@ def pipeline_requires_temporal_stack(stages: List[Any]) -> bool:
     return False
 
 
+def _sanitize_stage_kwargs(raw_kw: Any) -> Dict[str, Any]:
+    if not isinstance(raw_kw, dict):
+        return {}
+    clean: Dict[str, Any] = {}
+    for k, v in raw_kw.items():
+        ks = str(k)
+        if ks in _ITER_KWARG_CAPS:
+            try:
+                v = max(1, min(int(v), _ITER_KWARG_CAPS[ks]))
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"Некорректный числовой параметр '{ks}': {v!r}") from exc
+        clean[ks] = v
+    return clean
+
+
 def execute_pipeline(
     im_vv: np.ndarray,
     im_vh: Optional[np.ndarray],
@@ -195,7 +225,10 @@ def execute_pipeline(
     temporal_target_index: Optional[int] = None,
     temporal_positions: Optional[List[int]] = None,
 ) -> Tuple[np.ndarray, np.ndarray]:
-    """Выполняет стадии; при наличии сезонного стека синхронно обновляет каждую дату."""
+    """Выполняет стадии; при неизвестном операторе явно выбрасывает ValueError (без молчаливого raw)."""
+    if not isinstance(stages, list) or len(stages) > MAX_PIPELINE_STAGES:
+        raise ValueError(f"stages должен быть списком длиной <= {MAX_PIPELINE_STAGES}")
+
     curr_vv = im_vv.copy()
     curr_vh = im_vh.copy() if im_vh is not None else im_vv.copy()
     stack_vv = np.asarray(temporal_stack_vv) if temporal_stack_vv is not None else None
@@ -225,56 +258,53 @@ def execute_pipeline(
     else:
         positions = []
 
+    registry = FilterRegistry.list_all()
     for stage_idx, s in enumerate(stages):
         if isinstance(s, dict):
             op = str(s.get("op", "")).strip().lower()
-            kw = s.get("kwargs", {})
+            kw = _sanitize_stage_kwargs(s.get("kwargs", {}))
         else:
             op = str(s).strip().lower()
             kw = {}
 
         filter_key = ALIASES.get(op, op)
-        if filter_key in FilterRegistry.list_all():
-            spec = FilterRegistry.get(filter_key)
-            if stack_vv is None:
-                curr_vv, curr_vh = spec.execute(curr_vv, curr_vh, **kw)
+        if filter_key not in registry:
+            raise ValueError(f"Неизвестный оператор фильтрации: '{op}'")
+
+        spec = FilterRegistry.get(filter_key)
+        if stack_vv is None:
+            curr_vv, curr_vh = spec.execute(curr_vv, curr_vh, **kw)
+        else:
+            later_needs_temporal = pipeline_requires_temporal_stack(stages[stage_idx + 1 :])
+            if not later_needs_temporal:
+                stage_kwargs = {
+                    **kw,
+                    "temporal_stack_vv": stack_vv,
+                    "temporal_stack_vh": stack_vh,
+                    "temporal_target_index": temporal_target_index,
+                    "temporal_positions": positions,
+                }
+                curr_vv, curr_vh = spec.execute(curr_vv, curr_vh, **stage_kwargs)
             else:
-                # Обновляем все остальные даты стека только если после текущей стадии идёт ещё один временной оператор;
-                # иначе экономим (M-1)-кратный пересчёт неиспользуемых дат на GPU/CPU.
-                later_needs_temporal = pipeline_requires_temporal_stack(stages[stage_idx + 1 :])
-                if not later_needs_temporal:
+                next_vv: List[np.ndarray] = []
+                next_vh: List[np.ndarray] = []
+                for idx in range(len(stack_vv)):
+                    source_vv = curr_vv if idx == temporal_target_index else stack_vv[idx]
+                    source_vh = curr_vh if idx == temporal_target_index else stack_vh[idx]
                     stage_kwargs = {
                         **kw,
                         "temporal_stack_vv": stack_vv,
                         "temporal_stack_vh": stack_vh,
-                        "temporal_target_index": temporal_target_index,
+                        "temporal_target_index": idx,
+                        "temporal_positions": positions,
                     }
-                    if filter_key in ("quegan_yu", "rabasar_dl"):
-                        stage_kwargs["temporal_positions"] = positions
-                    curr_vv, curr_vh = spec.execute(curr_vv, curr_vh, **stage_kwargs)
-                else:
-                    next_vv: List[np.ndarray] = []
-                    next_vh: List[np.ndarray] = []
-                    for idx in range(len(stack_vv)):
-                        source_vv = curr_vv if idx == temporal_target_index else stack_vv[idx]
-                        source_vh = curr_vh if idx == temporal_target_index else stack_vh[idx]
-                        stage_kwargs = {
-                            **kw,
-                            "temporal_stack_vv": stack_vv,
-                            "temporal_stack_vh": stack_vh,
-                            "temporal_target_index": idx,
-                        }
-                        if filter_key in ("quegan_yu", "rabasar_dl"):
-                            stage_kwargs["temporal_positions"] = positions
-                        out_vv, out_vh = spec.execute(source_vv, source_vh, **stage_kwargs)
-                        next_vv.append(out_vv)
-                        next_vh.append(out_vh)
-                    stack_vv = np.stack(next_vv)
-                    stack_vh = np.stack(next_vh)
-                    curr_vv = stack_vv[temporal_target_index]
-                    curr_vh = stack_vh[temporal_target_index]
-        else:
-            print(f"[СЕРВЕР ПРЕДУПРЕЖДЕНИЕ] Неизвестный оператор '{op}', пропуск этапа.")
+                    out_vv, out_vh = spec.execute(source_vv, source_vh, **stage_kwargs)
+                    next_vv.append(out_vv)
+                    next_vh.append(out_vh)
+                stack_vv = np.stack(next_vv)
+                stack_vh = np.stack(next_vh)
+                curr_vv = stack_vv[temporal_target_index]
+                curr_vh = stack_vh[temporal_target_index]
 
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
@@ -282,14 +312,41 @@ def execute_pipeline(
     return curr_vv, curr_vh
 
 
+def _public_scene_dict(sc: Any) -> Dict[str, Any]:
+    """Возвращает публичные метаданные сцены без утечки абсолютных локальных путей файловой системы."""
+    return {
+        "scene_id": sc.scene_id,
+        "title": sc.title,
+        "desc": sc.desc,
+        "center": sc.center,
+        "zoom": sc.zoom,
+        "bbox": sc.bbox,
+        "seasons": get_available_temporal_keys(sc),
+    }
+
+
+def _allowed_cors_origin(origin: Optional[str]) -> Optional[str]:
+    if not origin:
+        return None
+    if origin == "null":
+        return "null"
+    lower = origin.lower()
+    if lower.startswith("http://localhost:") or lower.startswith("http://127.0.0.1:") or lower in ("http://localhost", "http://127.0.0.1"):
+        return origin
+    return None
+
+
 class SARRequestHandler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=HTML_DIR, **kwargs)
 
     def end_headers(self):
-        self.send_header('Access-Control-Allow-Origin', '*')
-        self.send_header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
-        self.send_header('Access-Control-Allow-Headers', 'Content-Type')
+        origin = _allowed_cors_origin(self.headers.get("Origin"))
+        if origin is not None:
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Vary", "Origin")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
         super().end_headers()
 
     def do_OPTIONS(self):
@@ -300,141 +357,168 @@ class SARRequestHandler(SimpleHTTPRequestHandler):
         if self.path == "/api/filters":
             meta = FilterRegistry.get_metadata()
             self.send_response(200)
-            self.send_header('Content-Type', 'application/json')
+            self.send_header("Content-Type", "application/json")
             self.end_headers()
-            self.wfile.write(json.dumps(meta, ensure_ascii=False).encode('utf-8'))
+            self.wfile.write(json.dumps(meta, ensure_ascii=False).encode("utf-8"))
         elif self.path == "/api/scenes":
-            scenes_data = {k: sc.to_dict() for k, sc in SCENES_REGISTRY.items()}
+            scenes_data = {k: _public_scene_dict(sc) for k, sc in SCENES_REGISTRY.items()}
             self.send_response(200)
-            self.send_header('Content-Type', 'application/json')
+            self.send_header("Content-Type", "application/json")
             self.end_headers()
-            self.wfile.write(json.dumps(scenes_data, ensure_ascii=False).encode('utf-8'))
+            self.wfile.write(json.dumps(scenes_data, ensure_ascii=False).encode("utf-8"))
         else:
             super().do_GET()
 
     def do_POST(self):
-        if self.path in ("/api/pipeline", "/api/custom_pipeline"):
-            t0 = time.perf_counter()
-            content_length = int(self.headers.get('Content-Length', 0))
-            body = self.rfile.read(content_length).decode('utf-8')
+        if self.path not in ("/api/pipeline", "/api/custom_pipeline"):
+            self.send_response(405)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps({"status": "error", "message": "Method Not Allowed"}).encode("utf-8"))
+            return
 
-            try:
-                req = json.loads(body)
-                mode = req.get("mode", "gis")  # "gis" | "bench"
-                target_id = req.get("target_id", "forest")
-                season = req.get("season", "spring")
-                stages = req.get("stages", ["FTV", "RES"])
-                layer = req.get("layer", "rgb")
+        t0 = time.perf_counter()
+        try:
+            content_length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            content_length = -1
+        if content_length < 0 or content_length > MAX_POST_BYTES:
+            self.send_response(413)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps({"status": "error", "message": "Payload too large or invalid Content-Length"}).encode("utf-8"))
+            return
 
-                if mode == "bench":
-                    if target_id not in BENCH_CACHE:
-                        raise ValueError(f"Неизвестный эталон: '{target_id}'. Доступны: {list(BENCH_CACHE.keys())}")
-                    b_data = BENCH_CACHE[target_id]
-                    im_raw = b_data["raw"]
-                    im_gt = b_data["gt"]
+        body = self.rfile.read(content_length).decode("utf-8")
 
-                    if stages and stages != ["RAW"]:
-                        filt_vv, _ = execute_pipeline(im_raw, im_raw, stages)
-                    else:
-                        filt_vv = im_raw.copy()
+        try:
+            req = json.loads(body)
+            if not isinstance(req, dict):
+                raise ValueError("JSON тело должно быть объектом")
+            mode = req.get("mode", "gis")
+            target_id = req.get("target_id", "forest")
+            season = req.get("season", "spring")
+            stages = req.get("stages", ["FTV", "RES"])
+            layer = req.get("layer", "rgb")
 
-                    m = compute_metrics(im_raw, filt_vv, gt_lin=im_gt)
-                    norm = np.clip(filt_vv, 0.0, 1.0)
-                    u8 = (norm * 255.0).astype(np.uint8)
-                    buf = io.BytesIO()
-                    Image.fromarray(u8, mode="L").save(buf, format="PNG")
-                    b64 = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
-                    date_str = "Научный эталон (arXiv)"
+            if mode == "bench":
+                bench_cache = _ensure_bench_cache()
+                if target_id not in bench_cache:
+                    raise ValueError(f"Неизвестный эталон: '{target_id}'. Доступны: {list(bench_cache.keys())}")
+                b_data = bench_cache[target_id]
+                im_raw = b_data["raw"]
+                im_gt = b_data["gt"]
+
+                if stages and stages != ["RAW"]:
+                    filt_vv, _ = execute_pipeline(im_raw, im_raw, stages)
                 else:
-                    # GIS mode
-                    if target_id not in SCENES_REGISTRY:
-                        raise ValueError(f"Неизвестный полигон: '{target_id}'. Доступны: {list(SCENES_REGISTRY.keys())}")
+                    filt_vv = im_raw.copy()
 
-                    sc = SCENES_REGISTRY[target_id]
-                    vv_in, vh_in, bbox, vv_gt, vh_gt = load_scene_rasters(sc, temporal_key=season)
+                m = compute_metrics(im_raw, filt_vv, gt_lin=im_gt)
+                norm = np.clip(filt_vv, 0.0, 1.0)
+                u8 = (norm * 255.0).astype(np.uint8)
+                buf = io.BytesIO()
+                Image.fromarray(u8, mode="L").save(buf, format="PNG")
+                b64 = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+                date_str = "Научный эталон (arXiv)"
+            else:
+                if target_id not in SCENES_REGISTRY:
+                    raise ValueError(f"Неизвестный полигон: '{target_id}'. Доступны: {list(SCENES_REGISTRY.keys())}")
 
-                    (temporal_names, temporal_vv, temporal_vh, temporal_target_index,
-                     ref2_vv, temporal_positions) = load_pipeline_temporal_stack(
-                        target_id, sc, season, vv_in, vh_in
+                sc = SCENES_REGISTRY[target_id]
+                vv_in, vh_in, bbox, vv_gt, vh_gt = load_scene_rasters(sc, temporal_key=season)
+
+                (temporal_names, temporal_vv, temporal_vh, temporal_target_index,
+                 ref2_vv, temporal_positions, ref2_vh) = load_pipeline_temporal_stack(
+                    target_id, sc, season, vv_in, vh_in
+                )
+                needs_temporal_stack = pipeline_requires_temporal_stack(stages)
+
+                if stages and stages != ["RAW"]:
+                    filt_vv, filt_vh = execute_pipeline(
+                        vv_in, vh_in, stages,
+                        temporal_stack_vv=temporal_vv if needs_temporal_stack else None,
+                        temporal_stack_vh=temporal_vh if needs_temporal_stack else None,
+                        temporal_target_index=temporal_target_index if needs_temporal_stack else None,
+                        temporal_positions=temporal_positions if needs_temporal_stack else None,
                     )
-                    needs_temporal_stack = pipeline_requires_temporal_stack(stages)
+                else:
+                    filt_vv = vv_in.copy()
+                    filt_vh = vh_in.copy()
 
-                    if stages and stages != ["RAW"]:
-                        filt_vv, filt_vh = execute_pipeline(
-                            vv_in, vh_in, stages,
-                            temporal_stack_vv=temporal_vv if needs_temporal_stack else None,
-                            temporal_stack_vh=temporal_vh if needs_temporal_stack else None,
-                            temporal_target_index=temporal_target_index if needs_temporal_stack else None,
-                            temporal_positions=temporal_positions if needs_temporal_stack else None,
-                        )
-                    else:
-                        filt_vv = vv_in.copy()
-                        filt_vh = vh_in.copy()
+                vv_db = 10.0 * np.log10(np.maximum(filt_vv, 1e-6))
+                vh_db = 10.0 * np.log10(np.maximum(filt_vh, 1e-6))
+                ratio_db = vv_db - vh_db
 
-                    vv_db = 10.0 * np.log10(np.maximum(filt_vv, 1e-6))
-                    vh_db = 10.0 * np.log10(np.maximum(filt_vh, 1e-6))
-                    ratio_db = vv_db - vh_db
+                if layer == "rgb":
+                    b64 = rgb_composite_base64(vv_db, vh_db, ratio_db)
+                elif layer == "ratio":
+                    b64 = array_to_png_base64(ratio_db, 0.0, 20.0, cmap_name="viridis")
+                elif layer == "res_ratio":
+                    res_map = vv_in / np.maximum(filt_vv, 1e-6)
+                    b64 = array_to_png_base64(res_map, 0.0, 2.5, cmap_name="coolwarm")
+                elif layer == "res_db":
+                    res_db = 10.0 * np.log10(np.maximum(vv_in / np.maximum(filt_vv, 1e-6), 1e-6))
+                    b64 = array_to_png_base64(res_db, -6.0, 6.0, cmap_name="bwr")
+                elif layer == "vh":
+                    b64 = array_to_png_base64(vh_db, -32.0, -8.0)
+                else:
+                    b64 = array_to_png_base64(vv_db, -25.0, 0.0)
 
-                    if layer == "rgb":
-                        b64 = rgb_composite_base64(vv_db, vh_db, ratio_db)
-                    elif layer == "ratio":
-                        b64 = array_to_png_base64(ratio_db, 0.0, 20.0, cmap_name="viridis")
-                    elif layer == "res_ratio":
-                        res_map = vv_in / np.maximum(filt_vv, 1e-6)
-                        b64 = array_to_png_base64(res_map, 0.0, 2.5, cmap_name="coolwarm")
-                    elif layer == "vh":
-                        b64 = array_to_png_base64(vh_db, -32.0, -8.0)
-                    else:  # "vv"
-                        b64 = array_to_png_base64(vv_db, -25.0, 0.0)
+                m = compute_metrics(
+                    vv_in, filt_vv,
+                    gt_lin=(vv_gt if season == "spring" else None),
+                    looks=4.4,
+                    ref2_lin=ref2_vv,
+                    raw_vh=vh_in,
+                    filt_vh=filt_vh,
+                    ref2_vh=ref2_vh,
+                )
+                date_str = f"Полигон: {sc.title} | Срез: {season}"
 
-                    m = compute_metrics(
-                        vv_in, filt_vv,
-                        gt_lin=(vv_gt if season == "spring" else None),
-                        looks=4.4,
-                        ref2_lin=ref2_vv,
-                        raw_vh=vh_in,
-                        filt_vh=filt_vh,
-                    )
-                    date_str = f"Полигон: {sc.title} | Срез: {season}"
+            elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+            m["time_ms"] = elapsed_ms
+            resp = {
+                "status": "ok",
+                "compute_time_ms": elapsed_ms,
+                "target_id": target_id,
+                "season": season,
+                "date": date_str,
+                "stages": stages,
+                "layer": layer,
+                "metrics": m,
+                "img": b64,
+            }
 
-                elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 1)
-                resp = {
-                    "status": "ok",
-                    "compute_time_ms": elapsed_ms,
-                    "target_id": target_id,
-                    "season": season,
-                    "date": date_str,
-                    "stages": stages,
-                    "layer": layer,
-                    "metrics": m,
-                    "img": b64
-                }
+            def default_json(o):
+                if isinstance(o, (np.floating, np.integer)):
+                    return float(o)
+                if isinstance(o, np.ndarray):
+                    return o.tolist()
+                return str(o)
 
-                def default_json(o):
-                    if isinstance(o, (np.floating, np.integer)):
-                        return float(o)
-                    if isinstance(o, np.ndarray):
-                        return o.tolist()
-                    return str(o)
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps(resp, default=default_json).encode("utf-8"))
 
-                self.send_response(200)
-                self.send_header('Content-Type', 'application/json')
-                self.end_headers()
-                self.wfile.write(json.dumps(resp, default=default_json).encode('utf-8'))
-
-            except Exception as e:
-                import traceback
-                traceback.print_exc()
-                self.send_response(500)
-                self.send_header('Content-Type', 'application/json')
-                self.end_headers()
-                err_resp = {"status": "error", "message": str(e)}
-                self.wfile.write(json.dumps(err_resp).encode('utf-8'))
-        else:
-            super().do_POST()
+        except ValueError as e:
+            self.send_response(400)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps({"status": "error", "message": str(e)}).encode("utf-8"))
+        except Exception as e:
+            import traceback
+            traceback.print_exc()
+            self.send_response(500)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps({"status": "error", "message": str(e)}).encode("utf-8"))
 
 
 def main():
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
     port = 8080
     if len(sys.argv) > 1:
         try:
@@ -442,10 +526,12 @@ def main():
         except ValueError:
             pass
 
-    server_address = ('', port)
-    httpd = HTTPServer(server_address, SARRequestHandler)
+    host = os.environ.get("SAR_BIND_HOST", "127.0.0.1")
+    _ensure_bench_cache()
+    httpd = HTTPServer((host, port), SARRequestHandler)
     print("=" * 70)
-    print(f"[СЕРВЕР] Готов к приему запросов: http://localhost:{port}/")
+    print(f"[СЕРВЕР] Устройство: {device}" + (f" ({torch.cuda.get_device_name(0)})" if torch.cuda.is_available() else ""))
+    print(f"[СЕРВЕР] Готов к приему запросов: http://{host}:{port}/")
     print(f"[СЕРВЕР] Обслуживаемый каталог HTML: {HTML_DIR}")
     print(f"[СЕРВЕР] Доступные фильтры: {len(FilterRegistry.list_all())} алгоритмов")
     print("=" * 70)

@@ -13,20 +13,29 @@ from metrics_methodology import get_methodology_rows
 class MetricCalculationTests(unittest.TestCase):
     def test_judge2_log_mse_and_rmse_match_definition(self):
         rng = np.random.default_rng(20261207)
-        raw = rng.gamma(shape=4.4, scale=1.0 / 4.4, size=(48, 52)).astype(np.float32)
-        reference = rng.gamma(shape=4.4, scale=1.0 / 4.4, size=(48, 52)).astype(np.float32)
-        filtered = (raw * 0.93 + 0.02).astype(np.float32)
+        true_L = 4.4
+        # Синтетический тест с известной истиной x=1.0 и известным смещением фильтра c=0.80 => истинный log-MSE = (ln 0.80)^2
+        raw = rng.gamma(shape=true_L, scale=1.0 / true_L, size=(128, 128)).astype(np.float32)
+        reference = rng.gamma(shape=true_L, scale=1.0 / true_L, size=(128, 128)).astype(np.float32)
+        c_bias = 0.80
+        filtered = np.full_like(raw, c_bias, dtype=np.float32)
 
-        result = compute_metrics(raw, filtered, looks=4.4, ref2_lin=reference)
-        diff = np.log(raw.astype(np.float64)) - np.log(reference.astype(np.float64))
-        sigma_diff = float(np.percentile(diff, 75) - np.percentile(diff, 25)) / 1.34896
-        looks = max(0.8, min(estimate_looks_from_var((sigma_diff ** 2) / 2.0), 30.0))
+        result = compute_metrics(raw, filtered, looks=true_L, ref2_lin=reference)
+        # Точная Beta(L, L) инверсия IQR должна восстанавливать true_L=4.4 с малой статистической ошибкой
+        self.assertAlmostEqual(result["looks_est"], true_L, delta=0.35)
+        # Независимый оракул: истинный E[(ln(x_hat) - ln(x))^2] = (ln 0.80)^2 = 0.04979
+        expected_true_mse = float(np.log(c_bias) ** 2)
+        expected_true_rmse = float(np.sqrt(expected_true_mse) * 100.0)
+        self.assertAlmostEqual(result["judge2_mse_ln"], expected_true_mse, delta=0.025)
+        self.assertAlmostEqual(result["judge2_rmse_pct"], expected_true_rmse, delta=5.0)
+
+        # Точечная проверка согласованности формулы Judge 2 при восстановленном looks_est
+        looks = float(result["looks_est"])
         shift = float(special.digamma(looks) - np.log(looks))
-        expected_mse = float(np.mean((np.log(reference) - np.log(filtered) - shift) ** 2) - trigamma(looks))
-        expected_rmse = float(np.sqrt(max(expected_mse, 0.0)) * 100.0)
-
-        self.assertEqual(result["judge2_mse_ln"], round(expected_mse, 4))
-        self.assertEqual(result["judge2_rmse_pct"], round(expected_rmse, 2))
+        formula_mse = float(np.mean((np.log(reference.astype(np.float64)) - np.log(filtered.astype(np.float64)) - shift) ** 2) - trigamma(looks))
+        formula_rmse = float(np.sqrt(max(formula_mse, 0.0)) * 100.0)
+        self.assertAlmostEqual(result["judge2_mse_ln"], round(formula_mse, 4), delta=0.002)
+        self.assertAlmostEqual(result["judge2_rmse_pct"], round(formula_rmse, 2), delta=0.25)
 
     def test_sheets_methodology_rmse_formula_matches_implementation(self):
         rows = get_methodology_rows()

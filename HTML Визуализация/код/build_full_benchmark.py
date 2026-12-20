@@ -44,6 +44,7 @@ try:
     from .temporal_holdout import split_temporal_holdout
     import filters_suite
     import filters_proposed
+    import filters_literature_315
 except ImportError:
     from config import (
         ROOT_DIR, DATA_DIR, DATA_CACHE_DIR, PAPER_DIR, WEIGHTS_DIR,
@@ -59,6 +60,7 @@ except ImportError:
     from temporal_holdout import split_temporal_holdout
     import filters_suite
     import filters_proposed
+    import filters_literature_315
 
 sys.stdout.reconfigure(encoding='utf-8', line_buffering=True)
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -254,9 +256,14 @@ def _atomic_write_text(path: str, content: str) -> None:
             os.remove(temporary_path)
 
 
+def _safe_json_for_html(obj: Any) -> str:
+    """Сериализует объект в JSON, безопасно экранируя закрывающие теги </script>."""
+    return json.dumps(obj, ensure_ascii=False).replace("</", "<\\/")
+
+
 def load_ablation_best_payload() -> Dict[str, Any]:
-    """Загружает сводку лучших результатов абляции по всем 42 методам, если она собрана."""
-    best_path = os.path.join(ROOT_DIR, "HTML Визуализация", "результаты_фильтрации", "ablation", "all_42_methods_best.json")
+    """Загружает сводку лучших результатов абляции по всем 49 методам, если она собрана."""
+    best_path = os.path.join(RESULTS_DIR, "ablation", "all_42_methods_best.json")
     if os.path.isfile(best_path):
         try:
             with open(best_path, encoding="utf-8") as handle:
@@ -270,8 +277,8 @@ def load_ablation_best_payload() -> Dict[str, Any]:
 
 def render_html_from_template() -> str:
     """Собирает HTML из HTML_TEMPLATE с актуальными метаданными фильтров и сводкой абляции."""
-    filter_meta_json = json.dumps(FilterRegistry.get_metadata(), ensure_ascii=False)
-    ablation_json = json.dumps(load_ablation_best_payload(), ensure_ascii=False)
+    filter_meta_json = _safe_json_for_html(FilterRegistry.get_metadata())
+    ablation_json = _safe_json_for_html(load_ablation_best_payload())
     html_content = HTML_TEMPLATE.replace("__DATA_JSON__", "null")
     html_content = html_content.replace("__FILTER_METADATA_JSON__", filter_meta_json)
     html_content = html_content.replace("__ABLATION_BEST_JSON__", ablation_json)
@@ -288,41 +295,81 @@ def rebuild_html_only(canonical_output: str = None) -> str:
 
 
 def _save_bundle(app_data: Dict[str, Any], canonical_output: str, data_js_path: str) -> None:
-    """Атомарно сохраняет bundle data.js (+ data_part2.js, data_part3.js при большом объеме <240 МБ/файл) и index.html."""
+    """Атомарно сохраняет bundle data.js (+ data_part2..5.js без дублирования pipelines) и index.html."""
     out_dir = os.path.dirname(data_js_path)
     os.makedirs(out_dir, exist_ok=True)
-    filter_meta_json = json.dumps(FilterRegistry.get_metadata(), ensure_ascii=False)
-    ablation_json = json.dumps(load_ablation_best_payload(), ensure_ascii=False)
+    filter_meta_json = _safe_json_for_html(FilterRegistry.get_metadata())
+    ablation_json = _safe_json_for_html(load_ablation_best_payload())
 
-    scene_keys = [k for k in app_data.keys() if not str(k).startswith("_")]
-    # Разбиваем на 3 части (< ~220 МБ каждая), чтобы обойти лимит V8 512 МБ на один <script>-литерал
-    part1: Dict[str, Any] = {k: v for k, v in app_data.items() if str(k).startswith("_")}
-    part2: Dict[str, Any] = {}
-    part3: Dict[str, Any] = {}
-    n1 = max(1, len(scene_keys) // 3)
-    n2 = max(n1 + 1, (2 * len(scene_keys)) // 3)
-    for k in scene_keys[:n1]:
-        part1[k] = app_data[k]
-    for k in scene_keys[n1:n2]:
-        part2[k] = app_data[k]
-    for k in scene_keys[n2:]:
-        part3[k] = app_data[k]
+    # Очищаем дубль `pipelines` из JSON перед записью (восстанавливается в JS-рантайме без удвоения размера файлов)
+    cleaned_data: Dict[str, Any] = {}
+    for k, v in app_data.items():
+        if not str(k).startswith("_") and isinstance(v, dict) and "pipelines" in v:
+            cleaned_data[k] = {kk: vv for kk, vv in v.items() if kk != "pipelines"}
+        else:
+            cleaned_data[k] = v
+
+    scene_keys = [k for k in cleaned_data.keys() if not str(k).startswith("_")]
+    n_parts = 5
+    parts: List[Dict[str, Any]] = [{} for _ in range(n_parts)]
+    parts[0] = {k: v for k, v in cleaned_data.items() if str(k).startswith("_")}
+    for idx, sk in enumerate(scene_keys):
+        if idx == 0:
+            p_idx = 0
+        else:
+            p_idx = 1 + ((idx - 1) * (n_parts - 1)) // max(1, len(scene_keys) - 1)
+            p_idx = min(p_idx, n_parts - 1)
+        parts[p_idx][sk] = cleaned_data[sk]
 
     _atomic_write_text(
         data_js_path,
-        "window.DATA = " + json.dumps(part1) + ";\n"
+        "window.DATA = " + json.dumps(parts[0]) + ";\n"
         + "window.FILTER_METADATA = " + filter_meta_json + ";\n"
         + "window.ABLATION_BEST = " + ablation_json + ";\n",
     )
-    _atomic_write_text(
-        os.path.join(out_dir, "data_part2.js"),
-        "Object.assign(window.DATA, " + json.dumps(part2) + ");\n",
+    rebind_js = (
+        "for (const _k of Object.keys(window.DATA)) { "
+        "if (!_k.startsWith('_') && window.DATA[_k].seasons && window.DATA[_k].seasons.spring) { "
+        "window.DATA[_k].pipelines = window.DATA[_k].seasons.spring; } }\n"
     )
-    _atomic_write_text(
-        os.path.join(out_dir, "data_part3.js"),
-        "Object.assign(window.DATA, " + json.dumps(part3) + ");\n",
-    )
+    for p_num in range(2, n_parts + 1):
+        tail_js = rebind_js if p_num == n_parts else ""
+        _atomic_write_text(
+            os.path.join(out_dir, f"data_part{p_num}.js"),
+            "Object.assign(window.DATA, " + json.dumps(parts[p_num - 1]) + ");\n" + tail_js,
+        )
     _atomic_write_text(canonical_output, render_html_from_template())
+
+
+def _load_existing_bundle(data_js_path: str) -> Dict[str, Any]:
+    """Читает существующий кэш из data.js и всех data_part2..5.js."""
+    merged: Dict[str, Any] = {}
+    if not os.path.exists(data_js_path):
+        return merged
+    out_dir = os.path.dirname(data_js_path)
+    dec = json.JSONDecoder()
+    try:
+        with open(data_js_path, "r", encoding="utf-8") as f:
+            content = f.read()
+        idx = content.find("window.DATA = ")
+        if idx != -1:
+            obj, _ = dec.raw_decode(content, idx + len("window.DATA = "))
+            if isinstance(obj, dict):
+                merged.update(obj)
+        for p_num in range(2, 10):
+            pp = os.path.join(out_dir, f"data_part{p_num}.js")
+            if not os.path.exists(pp):
+                continue
+            with open(pp, "r", encoding="utf-8") as pf:
+                pc = pf.read()
+            pidx = pc.find("Object.assign(window.DATA, ")
+            if pidx != -1:
+                pobj, _ = dec.raw_decode(pc, pidx + len("Object.assign(window.DATA, "))
+                if isinstance(pobj, dict):
+                    merged.update(pobj)
+    except Exception as e:
+        print(f"[ПРЕДУПРЕЖДЕНИЕ] Не удалось прочитать существующий bundle data*.js: {e}", flush=True)
+    return merged
 
 
 # -----------------------------------------------------------------------------
@@ -345,29 +392,17 @@ def main():
     for fid, spec in all_filters.items():
         print(f"  - [{spec.category}] {fid}: {spec.name}")
 
-    app_data: Dict[str, Any] = {}
     canonical_output = OUTPUT_HTML_PATHS[0]
     data_js_path = os.path.join(HTML_DIR, "data.js")
-    if os.path.exists(data_js_path):
-        try:
-            with open(data_js_path, "r", encoding="utf-8") as f:
-                content = f.read()
-                idx1 = content.find("window.DATA = ")
-                idx2 = content.find(";\nwindow.FILTER_METADATA")
-                if idx1 != -1 and idx2 != -1:
-                    raw_json = content[idx1 + len("window.DATA = "):idx2].strip()
-                    existing_data = json.loads(raw_json)
-                    if isinstance(existing_data, dict):
-                        app_data.update(existing_data)
-                        print(f"[ИНФОРМАЦИЯ] Загружен существующий кэш сцен из data.js: {list(app_data.keys())}", flush=True)
-        except Exception as e:
-            print(f"[ПРЕДУПРЕЖДЕНИЕ] Не удалось прочитать существующий data.js: {e}", flush=True)
+    force_rebuild = os.environ.get("SAR_FORCE_REBUILD", "0").strip().lower() in {"1", "true", "yes"}
+    app_data: Dict[str, Any] = {} if force_rebuild else _load_existing_bundle(data_js_path)
+    if app_data:
+        print(f"[ИНФОРМАЦИЯ] Загружен существующий кэш сцен из data*.js: {list(app_data.keys())}", flush=True)
 
     # 1. Обработка всех зарегистрированных полигонов
     print(f"\n[ИНФОРМАЦИЯ] Зарегистрировано полигонов в реестре: {len(SCENES_REGISTRY)}")
     scenes_filter = os.environ.get("SAR_SCENES", "")
     allowed_scenes = [s.strip() for s in scenes_filter.split(",") if s.strip()] or None
-    force_rebuild = os.environ.get("SAR_FORCE_REBUILD", "0").strip().lower() in {"1", "true", "yes"}
     if allowed_scenes:
         print(f"[ИНФОРМАЦИЯ] Фильтр полигонов (SAR_SCENES): {allowed_scenes}", flush=True)
     if force_rebuild:
@@ -383,9 +418,8 @@ def main():
         if key in app_data and isinstance(app_data[key], dict):
             ex_seasons = app_data[key].get("seasons", {})
             existing_fingerprint = app_data[key].get("_cache_fingerprint")
-            # Кэш валиден только при наличии всех ID фильтров, основных метрик и слоёв каждого метода.
-            def _cache_valid(tk: str) -> bool:
-                pipes = ex_seasons.get(tk)
+            def _cache_valid(tk: str, _ex_seasons: Dict[str, Any] = ex_seasons) -> bool:
+                pipes = _ex_seasons.get(tk)
                 if not isinstance(pipes, dict) or not set(all_filters).issubset(pipes):
                     return False
                 for filter_id in all_filters:
@@ -394,30 +428,33 @@ def main():
                         return False
                     metrics = result.get("metrics")
                     layers = result.get("layers")
-                    if not isinstance(metrics, dict) or not {"judge1_status", "judge2_mse_ln", "moran_i"}.issubset(metrics):
+                    if not isinstance(metrics, dict) or not {"judge1_status", "judge2_mse_ln", "moran_i", "vh_judge2_rmse_pct"}.issubset(metrics):
                         return False
                     if not isinstance(layers, dict) or not {"vv", "vh", "ratio", "rgb"}.issubset(layers):
                         return False
                 return True
             if not force_rebuild and existing_fingerprint == expected_fingerprint and all(_cache_valid(tk) for tk in temporal_keys):
-                print(f"  [ПРОПУСК] Полигон {key} уже полностью рассчитан в data.js ({len(ex_seasons)} срезов, схема метрик актуальна).", flush=True)
+                print(f"  [ПРОПУСК] Полигон {key} уже полностью рассчитан в data*.js ({len(ex_seasons)} срезов, схема метрик актуальна).", flush=True)
                 continue
-            if key in ex_seasons or key in app_data:
-                print(f"  [ИНФОРМАЦИЯ] Кэш полигона {key} устарел (fingerprint, схема метрик или число фильтров) — пересчет.", flush=True)
+            print(f"  [ИНФОРМАЦИЯ] Кэш полигона {key} устарел (fingerprint, схема метрик или число фильтров) — пересчет.", flush=True)
 
         seasons_dict: Dict[str, Any] = {}
 
-        # Предварительная загрузка многовременного ряда сцены (для Quegan-Yu, TAU-V, Судьи 2)
-        s_data = np.load(sc.seasons_file) if os.path.exists(sc.seasons_file) else None
         stack_names: List[str] = []
-        stack_vv = []
-        stack_vh = []
-        if s_data is not None:
-            for s_name in ["winter", "spring", "summer", "autumn"]:
-                if f"{s_name}_vv" in s_data and f"{s_name}_vh" in s_data:
-                    stack_names.append(s_name)
-                    stack_vv.append(s_data[f"{s_name}_vv"])
-                    stack_vh.append(s_data[f"{s_name}_vh"])
+        stack_vv: List[np.ndarray] = []
+        stack_vh: List[np.ndarray] = []
+        season_arrays: Dict[str, np.ndarray] = {}
+        if os.path.exists(sc.seasons_file):
+            with np.load(sc.seasons_file) as s_data:
+                for s_name in ["winter", "spring", "summer", "autumn"]:
+                    if f"{s_name}_vv" in s_data and f"{s_name}_vh" in s_data:
+                        av = s_data[f"{s_name}_vv"].astype(np.float32)
+                        ah = s_data[f"{s_name}_vh"].astype(np.float32)
+                        stack_names.append(s_name)
+                        stack_vv.append(av)
+                        stack_vh.append(ah)
+                        season_arrays[f"{s_name}_vv"] = av
+                        season_arrays[f"{s_name}_vh"] = ah
 
         for t_key in temporal_keys:
             print(f"  -> Расчет фильтрации для среза: '{t_key}'...")
@@ -430,23 +467,21 @@ def main():
             has_gt = vv_gt is not None
             s_pipe_dict: Dict[str, Any] = {}
 
-            # Следующая дата исключается из входа фильтра и остаётся независимой ссылкой Судьи 2.
             ref2_vv = None
+            ref2_vh = None
             input_seasons, reference_season = split_temporal_holdout(stack_names, t_key)
             season_indices = {name: index for index, name in enumerate(stack_names)}
             temporal_positions = [season_indices[name] for name in input_seasons]
             if reference_season is not None:
-                ref2_vv = s_data[f"{reference_season}_vv"]
+                ref2_vv = season_arrays.get(f"{reference_season}_vv")
+                ref2_vh = season_arrays.get(f"{reference_season}_vh")
 
-            # Приведение многовременного стека к пространственному размеру текущего среза
             H_curr, W_curr = vv_raw.shape
             cur_stack_vv = []
             cur_stack_vh = []
             for season_name in input_seasons:
                 season_index = season_indices[season_name]
-                im_v, im_h = stack_vv[season_index], stack_vh[season_index]
-                arr_v = im_v
-                arr_h = im_h
+                arr_v, arr_h = stack_vv[season_index], stack_vh[season_index]
                 if arr_v.shape != (H_curr, W_curr):
                     arr_v = np.array(Image.fromarray(arr_v).resize((W_curr, H_curr), Image.Resampling.BILINEAR))
                     arr_h = np.array(Image.fromarray(arr_h).resize((W_curr, H_curr), Image.Resampling.BILINEAR))
@@ -457,35 +492,39 @@ def main():
 
             if ref2_vv is not None and ref2_vv.shape != (H_curr, W_curr):
                 ref2_vv = np.array(Image.fromarray(ref2_vv).resize((W_curr, H_curr), Image.Resampling.BILINEAR))
+            if ref2_vh is not None and ref2_vh.shape != (H_curr, W_curr):
+                ref2_vh = np.array(Image.fromarray(ref2_vh).resize((W_curr, H_curr), Image.Resampling.BILINEAR))
 
-            # Маска постоянных точечных отражателей сцены (I > mu + 4*sigma)
-            mu_raw = float(np.mean(vv_raw))
-            std_raw = float(np.std(vv_raw))
+            # Маска точечных отражателей строго по валидным пикселям (> 1e-5)
+            valid_vv_raw = vv_raw[np.isfinite(vv_raw) & (vv_raw > 1e-5)]
+            mu_raw = float(np.mean(valid_vv_raw)) if valid_vv_raw.size > 0 else float(np.mean(vv_raw))
+            std_raw = float(np.std(valid_vv_raw)) if valid_vv_raw.size > 0 else float(np.std(vv_raw))
             pt_mask = (vv_raw > (mu_raw + 4.0 * std_raw)).astype(np.float32)
 
-            # Пространственное разрешение и качество сжатия WebP для слоев карты.
-            # Дефолт 720px при q52: высокая четкость при суммарном data.js ~410 MiB (< 512 MiB V8).
+            # Единое разрешение и качество WebP для ВСЕХ фильтров (без перекоса битрейта)
             gis_max_dim_default = 720
             raw_gis_max_dim = int(os.environ.get("SAR_GIS_MAX_DIM", str(gis_max_dim_default)))
             GIS_MAX_DIM = raw_gis_max_dim if raw_gis_max_dim > 0 else None
             GIS_QUALITY = int(os.environ.get("SAR_GIS_QUALITY", "52"))
 
-            # Сохранение маски точечных отражателей 1 раз на срез (устранение 350+ дубликатов)
             pt_mask_b64 = array_to_webp_base64(pt_mask, 0.0, 1.0, cmap_name="hot", quality=GIS_QUALITY, max_dim=GIS_MAX_DIM)
             s_pipe_dict["_point_targets"] = pt_mask_b64
 
-            # Запуск каждого зарегистрированного фильтра
+            use_cuda = torch.cuda.is_available()
             for p_id, spec in all_filters.items():
-                t0_exec = time.perf_counter()
-                filter_kwargs = {
+                filter_kwargs: Dict[str, Any] = {
                     "temporal_stack_vv": cur_stack_vv,
                     "temporal_stack_vh": cur_stack_vh,
+                    "temporal_positions": temporal_positions,
                 }
                 if temporal_target_index is not None:
                     filter_kwargs["temporal_target_index"] = temporal_target_index
-                if p_id in ("quegan_yu", "rabasar_dl"):
-                    filter_kwargs["temporal_positions"] = temporal_positions
+                if use_cuda:
+                    torch.cuda.synchronize()
+                t0_exec = time.perf_counter()
                 out_vv, out_vh = spec.execute(vv_raw, vh_raw, **filter_kwargs)
+                if use_cuda:
+                    torch.cuda.synchronize()
                 t1_exec = time.perf_counter()
                 exec_time_ms = (t1_exec - t0_exec) * 1000.0
 
@@ -494,13 +533,6 @@ def main():
                 ratio_db = vv_db - vh_db
                 res_ratio = vv_raw / np.maximum(out_vv, 1e-8) if p_id != "raw" else np.ones_like(vv_raw)
                 res_db = 10.0 * np.log10(np.maximum(res_ratio, 1e-6)) if p_id != "raw" else np.zeros_like(vv_raw)
-
-                ref2_vh = None
-                if reference_season is not None and f"{reference_season}_vh" in s_data:
-                    ref2_vh_arr = s_data[f"{reference_season}_vh"]
-                    if ref2_vh_arr.shape != (H_curr, W_curr):
-                        ref2_vh_arr = np.array(Image.fromarray(ref2_vh_arr).resize((W_curr, H_curr), Image.Resampling.BILINEAR))
-                    ref2_vh = ref2_vh_arr
 
                 m = compute_metrics(
                     vv_raw, out_vv,
@@ -523,7 +555,6 @@ def main():
                         "res_db": array_to_webp_base64(res_db, -6.0, 6.0, cmap_name="bwr", quality=GIS_QUALITY, max_dim=GIS_MAX_DIM),
                     }
                 else:
-                    # Полный набор слоев для каждого метода на любом временном срезе (без пропусков)
                     layers_dict = {
                         "vv": array_to_webp_base64(vv_db, -25.0, 0.0, quality=GIS_QUALITY, max_dim=GIS_MAX_DIM),
                         "vh": array_to_webp_base64(vh_db, -32.0, -8.0, quality=GIS_QUALITY, max_dim=GIS_MAX_DIM),
@@ -537,7 +568,6 @@ def main():
                     "layers": layers_dict
                 }
 
-            # Добавление эталона Ground Truth если доступен
             if t_key == "spring" and has_gt:
                 gt_vv_db = 10.0 * np.log10(np.maximum(vv_gt, 1e-6))
                 gt_vh_db = 10.0 * np.log10(np.maximum(vh_gt, 1e-6))
@@ -563,7 +593,6 @@ def main():
             seasons_dict[t_key] = s_pipe_dict
             print(f"     [СРЕЗ ГОТОВ] Срез '{t_key}' полигона {key} успешно рассчитан ({len(s_pipe_dict)} фильтров).", flush=True)
 
-        # Координатные границы Leaflet: [[lat_min, lon_min], [lat_max, lon_max]]
         actual_bbox = bbox if (bbox and len(bbox) == 4) else sc.bbox
         leaflet_bounds = [[actual_bbox[1], actual_bbox[0]], [actual_bbox[3], actual_bbox[2]]]
 
@@ -579,7 +608,6 @@ def main():
         }
         print(f"  [ГОТОВО] Полигон {key}: {len(seasons_dict['spring'])} фильтров x {len(seasons_dict)} срезов.", flush=True)
 
-        # Промежуточное сохранение бандла после каждого полигона
         canonical_output = OUTPUT_HTML_PATHS[0]
         data_js_path = os.path.join(HTML_DIR, "data.js")
         _save_bundle(app_data, canonical_output, data_js_path)
@@ -594,7 +622,7 @@ def main():
             paper_name="Vitale et al. (arXiv:2104.09350v2, IEEE JSTARS 2021)",
             title="Беневенто: Синтетический спекл vs CNN-модели (SAR-ResNet, SAR-CNN)",
             desc="Сравнение на реалистичном синтетическом изображении с известным Ground Truth. Тестирование сохранения тонких линий, мостов и текстур.",
-            strip_fname="strip_vitale.png",
+            strip_fname="strip_vitale_resnet.png",
             input_fname="Vitale_SAR_ResNet_p8_img0_256x256.png",
             paper_outputs={
                 "paper_resnet": ("Авторы: SAR-ResNet (Vitale et al.)", "Vitale_SAR_ResNet_p8_img1_256x256.png"),

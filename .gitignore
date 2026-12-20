@@ -56,14 +56,20 @@ papers_300/texts/
 
 # Giant pre-rendered HTML standalone bundles (>100MB, exceeds GitHub limit)
 index.html
+index_timeless.html
 data.js
+data_timeless.js
 *.data.js
 data_part*.js
+data_timeless_part*.js
 sar_advanced_comparison.html
 sar_visualization.html
 extracted_script.js
 rendered_readme.html
 
-# Temporary scratch logs and dumps
+# Temporary scratch logs, dumps, and internal TZ specification
+logs/
 *.log
 scratch_*.txt
+*.npz
+ТЗ_P0_P1.html

@@ -808,6 +808,8 @@ HTML_TEMPLATE = """<!DOCTYPE html>
     <script src="data.js"></script>
     <script src="data_part2.js"></script>
     <script src="data_part3.js"></script>
+    <script src="data_part4.js"></script>
+    <script src="data_part5.js"></script>
     <script>
         const DATA = window.DATA || __DATA_JSON__;
         const _INLINE_FILTER_META = __FILTER_METADATA_JSON__;
@@ -1750,9 +1752,9 @@ HTML_TEMPLATE = """<!DOCTYPE html>
                 updateLayers();
             } catch (err) {
                 console.warn("[SAR] Сервер localhost:8080 недоступен:", err);
-                const clientOnly = ["BXC", "MED", "LEE", "ENH_LEE", "KUA", "BIL"];
+                const clientOnly = ["BOXCAR", "MEDIAN", "LEE", "ENHANCED_LEE", "KUAN", "BILATERAL"];
                 const requiresServer = customStages.some(s => {
-                    const op = (typeof s === 'string' ? s : (s && s.op ? s.op : '')).toUpperCase();
+                    const op = canonicalOp(typeof s === 'string' ? s : (s && s.op ? s.op : ''));
                     return !clientOnly.includes(op);
                 });
 
@@ -1829,9 +1831,9 @@ HTML_TEMPLATE = """<!DOCTYPE html>
                 renderBenchImages();
             } catch (err) {
                 console.warn("[SAR] Сервер localhost:8080 недоступен:", err);
-                const clientOnly = ["BXC", "MED", "LEE", "ENH_LEE", "KUA", "BIL"];
+                const clientOnly = ["BOXCAR", "MEDIAN", "LEE", "ENHANCED_LEE", "KUAN", "BILATERAL"];
                 const requiresServer = benchCustomStages.some(s => {
-                    const op = (typeof s === 'string' ? s : (s && s.op ? s.op : '')).toUpperCase();
+                    const op = canonicalOp(typeof s === 'string' ? s : (s && s.op ? s.op : ''));
                     return !clientOnly.includes(op);
                 });
 
@@ -2052,13 +2054,13 @@ HTML_TEMPLATE = """<!DOCTYPE html>
 
             let curr = new Float32Array(rawLin);
             for (const s of stages) {
-                const op = (typeof s === 'string' ? s : (s && s.op ? s.op : '')).toUpperCase();
+                const op = canonicalOp(typeof s === 'string' ? s : (s && s.op ? s.op : ''));
                 const kw = (typeof s === 'object' && s && s.kwargs) ? s.kwargs : {};
                 const w = parseInt(kw.w || 5, 10);
-                if (op === "BXC") curr = filterBoxcarJS(curr, W, H, w);
-                else if (op === "MED") curr = filterMedianJS(curr, W, H, w);
-                else if (op === "LEE" || op === "ENH_LEE" || op === "KUA") curr = filterLeeJS(curr, W, H, w);
-                else if (op === "BIL") curr = filterBilateralJS(curr, W, H, w, 2.0, 0.12);
+                if (op === "BOXCAR") curr = filterBoxcarJS(curr, W, H, w);
+                else if (op === "MEDIAN") curr = filterMedianJS(curr, W, H, w);
+                else if (op === "LEE" || op === "ENHANCED_LEE" || op === "KUAN") curr = filterLeeJS(curr, W, H, w);
+                else if (op === "BILATERAL") curr = filterBilateralJS(curr, W, H, w, 2.0, 0.12);
                 else {
                     throw new Error(`Алгоритм '${op}' требует выполнения на сервере sar_server.py (PyTorch/GPU).`);
                 }
@@ -2144,13 +2146,13 @@ HTML_TEMPLATE = """<!DOCTYPE html>
                 }
                 let curr = new Float32Array(gray);
                 for (const s of stages) {
-                    const op = (typeof s === 'string' ? s : (s && s.op ? s.op : '')).toUpperCase();
+                    const op = canonicalOp(typeof s === 'string' ? s : (s && s.op ? s.op : ''));
                     const kw = (typeof s === 'object' && s && s.kwargs) ? s.kwargs : {};
                     const w = parseInt(kw.w || 5, 10);
-                    if (op === "BXC") curr = filterBoxcarJS(curr, W, H, w);
-                    else if (op === "MED") curr = filterMedianJS(curr, W, H, w);
-                    else if (op === "LEE" || op === "ENH_LEE" || op === "KUA") curr = filterLeeJS(curr, W, H, w);
-                    else if (op === "BIL") curr = filterBilateralJS(curr, W, H, w, 2.0, 0.15);
+                    if (op === "BOXCAR") curr = filterBoxcarJS(curr, W, H, w);
+                    else if (op === "MEDIAN") curr = filterMedianJS(curr, W, H, w);
+                    else if (op === "LEE" || op === "ENHANCED_LEE" || op === "KUAN") curr = filterLeeJS(curr, W, H, w);
+                    else if (op === "BILATERAL") curr = filterBilateralJS(curr, W, H, w, 2.0, 0.15);
                     else {
                         throw new Error(`Алгоритм '${op}' требует выполнения на сервере sar_server.py (PyTorch/GPU).`);
                     }
@@ -2174,6 +2176,10 @@ HTML_TEMPLATE = """<!DOCTYPE html>
 
         async function onSeasonChange(newSeason) {
             currentSeason = newSeason;
+            // Сбрасываем кастомный слой B, чтобы не накладывать кэш предыдущего сезона на новый сезон
+            isCustomBActive = false;
+            customBImageUrl = null;
+            customBMetrics = null;
             updateBasemapTileLayer();
             if (currentMode === 'gis') {
                 populatePipeSelects();
@@ -2261,9 +2267,27 @@ HTML_TEMPLATE = """<!DOCTYPE html>
             }
         }
 
-        function computeMetricDelta(metricKey, vA, vB) {
-            if (typeof vA !== 'number' || typeof vB !== 'number') {
+        function computeMetricDelta(metricKey, vA, vB, refPsi1 = null) {
+            if (metricKey === 'judge1_status') {
+                if (!vA || !vB) {
+                    return { deltaStr: '-', bgStyle: 'background: rgba(255,255,255,0.05); color: #888;', isBetter: null };
+                }
+                const tier = (st) => st === 'PASS' ? 3 : (st === 'MIXED' ? 2 : ((st === 'RATIO_EXPLODE' || st === 'NAN_OUTPUT') ? 0 : 1));
+                const score = tier(vB) - tier(vA);
+                const arrow = score > 0 ? '▲' : (score < 0 ? '▼' : '●');
+                const deltaStr = (vA === vB) ? `● ${vB}` : `${arrow} ${vA} → ${vB}`;
+                const bgStyle = score > 0
+                    ? 'background: rgba(0, 230, 118, 0.30); color: #00e676; border: 1px solid rgba(0, 230, 118, 0.55);'
+                    : (score < 0
+                        ? 'background: rgba(255, 23, 68, 0.30); color: #ff5252; border: 1px solid rgba(255, 23, 68, 0.55);'
+                        : 'background: rgba(255, 255, 255, 0.06); color: #cfd8dc; border: 1px solid rgba(255, 255, 255, 0.12);');
+                return { deltaStr, bgStyle, isBetter: score > 0, score };
+            }
+            if (typeof vA !== 'number' || typeof vB !== 'number' || !Number.isFinite(vA) || !Number.isFinite(vB)) {
                 return { deltaStr: '-', bgStyle: 'background: rgba(255,255,255,0.05); color: #888;', isBetter: null };
+            }
+            if (metricKey === 'looks_est' || metricKey === 'judge1_psi1_target' || metricKey === 'judge1_rho_s_target') {
+                return { deltaStr: 'константа', bgStyle: 'background: rgba(255,255,255,0.05); color: #90a4ae;', isBetter: null };
             }
             const diff = vB - vA;
             let score = 0; // > 0: improved, < 0: worsened
@@ -2271,16 +2295,16 @@ HTML_TEMPLATE = """<!DOCTYPE html>
             if (metricKey === 'enl') {
                 score = diff / Math.max(Math.abs(vA), 1.0);
             } else if (metricKey === 'epi') {
-                const distA = Math.abs(vA - 1.0);
-                const distB = Math.abs(vB - 1.0);
-                score = (distA - distB) / Math.max(distA, 0.05);
+                // EPI: выше = лучше сохранение границ (при условии прохождения Судьи 1)
+                score = diff / Math.max(Math.abs(vA), 0.05);
             } else if (metricKey === 'bias_db' || metricKey === 'moran_i') {
                 const distA = Math.abs(vA);
                 const distB = Math.abs(vB);
                 score = (distA - distB) / Math.max(distA, 0.05);
             } else if (metricKey === 'ratio_var') {
-                const distA = Math.abs(vA - 0.227);
-                const distB = Math.abs(vB - 0.227);
+                const targetVar = (typeof refPsi1 === 'number' && Number.isFinite(refPsi1) && refPsi1 > 0.01) ? refPsi1 : 0.227;
+                const distA = Math.abs(vA - targetVar);
+                const distB = Math.abs(vB - targetVar);
                 score = (distA - distB) / Math.max(distA, 0.05);
             } else if (metricKey === 'judge1_score' || metricKey === 'vh_judge1_score') {
                 score = diff / 0.10;
@@ -2292,14 +2316,13 @@ HTML_TEMPLATE = """<!DOCTYPE html>
                 const distA = Math.abs(vA);
                 const distB = Math.abs(vB);
                 score = (distA - distB) / Math.max(distA, 0.05);
-            } else if (metricKey === 'judge2_mse_ln' || metricKey === 'judge2_rmse_pct') {
+            } else if (metricKey === 'judge2_mse_ln' || metricKey === 'judge2_rmse_pct' || metricKey === 'vh_judge2_mse_ln' || metricKey === 'vh_judge2_rmse_pct') {
                 score = -diff / Math.max(Math.abs(vA), 0.01);
             } else if (metricKey === 'judge1_var_ln_r') {
-                const distA = Math.abs(vA - 0.22);
-                const distB = Math.abs(vB - 0.22);
+                const targetPsi1 = (typeof refPsi1 === 'number' && Number.isFinite(refPsi1) && refPsi1 > 0.01) ? refPsi1 : 0.22;
+                const distA = Math.abs(vA - targetPsi1);
+                const distB = Math.abs(vB - targetPsi1);
                 score = (distA - distB) / Math.max(distA, 0.05);
-            } else if (metricKey === 'judge1_status') {
-                score = (vB === 'PASS' ? 1.0 : -1.0) - (vA === 'PASS' ? 1.0 : -1.0);
             }
 
             const t = Math.max(-1.0, Math.min(1.0, score));
@@ -2309,7 +2332,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
             let deltaText = '';
             if (metricKey === 'time_ms') {
                 deltaText = `${arrow} ${sign}${diff.toFixed(2)} мс`;
-            } else if (metricKey === 'enl' || metricKey === 'psnr') {
+            } else if (metricKey === 'enl' || metricKey === 'psnr' || metricKey === 'judge2_rmse_pct' || metricKey === 'vh_judge2_rmse_pct') {
                 deltaText = `${arrow} ${sign}${diff.toFixed(2)}`;
             } else {
                 deltaText = `${arrow} ${sign}${diff.toFixed(3)}`;
@@ -2344,27 +2367,32 @@ HTML_TEMPLATE = """<!DOCTYPE html>
             const nameB = (isCustomBActive && bMode === 'custom') ? ("Каскад: " + customStages.map(s => s.op).join(' → ')) : pipeB.name;
             const metricsA = pipeA.metrics || {};
             const metricsB = (isCustomBActive && customBMetrics) ? customBMetrics : (pipeB.metrics || {});
+            const scenePsi1Target = (typeof metricsA.judge1_psi1_target === 'number')
+                ? metricsA.judge1_psi1_target
+                : (typeof metricsB.judge1_psi1_target === 'number' ? metricsB.judge1_psi1_target : null);
 
             const allMetricDefs = [
                 // Приоритет диагностики: вердикт Судьи 1, RMSE, MSE_ln, затем остальные поля.
-                { key: 'judge1_status', name: 'Судья 1: Статус', group: 'judges', format: v => v ? `<span style="padding:2px 6px; border-radius:3px; font-weight:bold; ${v==='PASS'?'background:#00e676;color:#000':(v==='MIXED'?'background:#90caf9;color:#000':'background:#ff5252;color:#fff')}">${v}</span>` : '-' },
+                { key: 'judge1_status', name: 'Судья 1: Статус', group: 'judges', format: v => v ? `<span style="padding:2px 6px; border-radius:3px; font-weight:bold; ${v==='PASS'?'background:#00e676;color:#000':(v==='MIXED'?'background:#90caf9;color:#000':'background:#ff5252;color:#fff')}">${escapeHtml(v)}</span>` : '-' },
                 { key: 'judge1_score', name: 'Судья 1: Скор [0..1]', group: 'judges', format: v => typeof v === 'number' ? v.toFixed(4) : (v || '-') },
                 { key: 'judge2_rmse_pct', name: 'Судья 2: RMSE (%)', group: 'judges', format: v => typeof v === 'number' ? v.toFixed(2) + '%' : (v || '-') },
                 { key: 'judge2_mse_ln', name: 'Судья 2: Риск MSE ln', group: 'judges', format: v => typeof v === 'number' ? v.toFixed(4) : (v || '-') },
                 { key: 'judge1_bias_db', name: 'Судья 1: Bias r (дБ)', group: 'judges', format: v => typeof v === 'number' ? v.toFixed(3) : (v || '-') },
                 { key: 'judge1_var_ln_r', name: 'Судья 1: Var(ln r)', group: 'judges', format: v => typeof v === 'number' ? v.toFixed(4) : (v || '-') },
                 { key: 'judge1_psi1_target', name: 'Судья 1: Цель ψ₁(L)', group: 'judges', format: v => typeof v === 'number' ? v.toFixed(4) : (v || '-') },
+                { key: 'judge1_rho_s_target', name: 'Судья 1: Цель ρ_s', group: 'judges', format: v => typeof v === 'number' ? v.toFixed(4) : (v || '-') },
                 { key: 'judge1_d_rho', name: 'Судья 1: Δρ(1) (автокорр.)', group: 'judges', format: v => typeof v === 'number' ? (v > 0 ? '+' : '') + v.toFixed(4) : (v || '-') },
                 { key: 'looks_est', name: 'Оценка L (взгляды)', group: 'judges', format: v => typeof v === 'number' ? v.toFixed(2) : (v || '-') },
                 // Классические и эталонные метрики идут после полей судей.
                 { key: 'enl', name: 'ENL (Гладкость)', group: 'classic', format: v => typeof v === 'number' ? v.toFixed(2) : (v || '-') },
                 { key: 'epi', name: 'EPI (Границы)', group: 'classic', format: v => typeof v === 'number' ? v.toFixed(3) : (v || '-') },
                 { key: 'bias_db', name: 'Bias (дБ)', group: 'classic', format: v => typeof v === 'number' ? v.toFixed(3) : (v || '-') },
-                { key: 'ratio_var', name: 'Var(r) (→ 0.227)', group: 'classic', format: v => typeof v === 'number' ? v.toFixed(3) : (v || '-') },
+                { key: 'ratio_var', name: 'Var(r) (→ 1/L)', group: 'classic', format: v => typeof v === 'number' ? v.toFixed(3) : (v || '-') },
                 { key: 'moran_i', name: "Moran's I (→ 0.0)", group: 'classic', format: v => typeof v === 'number' ? v.toFixed(4) : (v || '-') },
                 { key: 'ssi', name: 'SSI (< 1.0)', group: 'classic', format: v => typeof v === 'number' ? v.toFixed(3) : (v || '-') },
                 { key: 'smpi', name: 'SMPI (Качество)', group: 'classic', format: v => typeof v === 'number' ? v.toFixed(3) : (v || '-') },
                 { key: 'vh_judge1_score', name: 'VH: Скор Судьи 1', group: 'classic', format: v => typeof v === 'number' ? v.toFixed(4) : (v || '-') },
+                { key: 'vh_judge2_rmse_pct', name: 'VH: Судья 2 RMSE (%)', group: 'classic', format: v => typeof v === 'number' ? v.toFixed(2) + '%' : (v || '-') },
                 { key: 'vh_bias_db', name: 'VH: Bias (дБ)', group: 'classic', format: v => typeof v === 'number' ? v.toFixed(3) : (v || '-') },
                 { key: 'psnr', name: 'PSNR vs GT (дБ)', group: 'classic', format: v => typeof v === 'number' ? v.toFixed(2) : (v || '-') },
                 { key: 'ssim', name: 'SSIM vs GT', group: 'classic', format: v => typeof v === 'number' ? v.toFixed(3) : (v || '-') },
@@ -2387,7 +2415,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
                     const vB = (m.key === 'time_ms' && isCustomBActive && customBMetrics) 
                         ? (customBMetrics.compute_time_ms || customBMetrics.time_ms || customBMetrics.timeMs) 
                         : metricsB[m.key];
-                    const d = computeMetricDelta(m.key, vA, vB);
+                    const d = computeMetricDelta(m.key, vA, vB, scenePsi1Target);
                     const fmtA = m.format(vA);
                     const fmtB = m.format(vB);
 
@@ -2722,7 +2750,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
 
             if (isBenchCustomBActive && benchCustomBImageUrl) {
                 imgBUrl = benchCustomBImageUrl;
-                nameB = "Каскад: " + benchCustomStages.join(' → ');
+                nameB = "Каскад: " + benchCustomStages.map(s => (typeof s === 'string' ? s : s.op)).join(' → ');
                 mB = benchCustomBMetrics || {};
             } else {
                 const pairB = b.pairs[currentBenchPipeB];
@@ -2743,7 +2771,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
                 mBox.innerHTML = `
                     <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; font-size: 0.74rem;">
                         <div style="background: rgba(61, 90, 254, 0.15); border: 1px solid #3d5afe; border-radius: 4px; padding: 6px;">
-                            <div style="color: #8c9eff; font-weight: bold; margin-bottom: 4px;">Слой A: ${pairA.name.split('.')[1] || pairA.name}</div>
+                            <div style="color: #8c9eff; font-weight: bold; margin-bottom: 4px;">Слой A: ${escapeHtml(pairA.name.split('.')[1] || pairA.name)}</div>
                             <div><b>ENL:</b> ${fmt(mA.enl, 2)}</div>
                             <div><b>EPI:</b> ${fmt(mA.epi, 3)}</div>
                             <div><b>Bias:</b> ${fmt(mA.bias_db, 2)} дБ</div>
@@ -2751,7 +2779,7 @@ HTML_TEMPLATE = """<!DOCTYPE html>
                             <div><b>SSIM:</b> ${fmt(mA.ssim, 3)}</div>
                         </div>
                         <div style="background: rgba(0, 230, 118, 0.15); border: 1px solid #00e676; border-radius: 4px; padding: 6px;">
-                            <div style="color: #69f0ae; font-weight: bold; margin-bottom: 4px;">Слой B: ${nameB.split('.')[1] || nameB}</div>
+                            <div style="color: #69f0ae; font-weight: bold; margin-bottom: 4px;">Слой B: ${escapeHtml(nameB.split('.')[1] || nameB)}</div>
                             <div><b>ENL:</b> ${fmt(mB.enl, 2)}</div>
                             <div><b>EPI:</b> ${fmt(mB.epi, 3)}</div>
                             <div><b>Bias:</b> ${fmt(mB.bias_db, 2)} дБ</div>
@@ -2830,7 +2858,8 @@ HTML_TEMPLATE = """<!DOCTYPE html>
                 .replace(/&/g, '&amp;')
                 .replace(/</g, '&lt;')
                 .replace(/>/g, '&gt;')
-                .replace(/"/g, '&quot;');
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
         }
 
         function fmtNum(v, digits = 2, suffix = '') {

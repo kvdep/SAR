@@ -87,36 +87,38 @@ def verify_sheet_values(expected: Sequence[Sequence[Any]], actual: Sequence[Sequ
 
 def _key_file() -> str:
     configured = os.environ.get("SAR_GOOGLE_SHEETS_KEY_FILE")
-    candidates = [configured] if configured else []
-    candidates.append(os.path.abspath(os.path.join(
-        PROJECT_DIR, "..", "Омела", "GeodataParsers", "src", "parsers", "dem_model", "key.json"
-    )))
-    candidates.append(r"D:\ПРОФ\ВУЗ\ВТСК\ОМЕЛА GIT\src\parsers\dem_model\key.json")
-    for path in candidates:
-        if path and os.path.isfile(path):
-            return path
+    if configured and os.path.isfile(configured):
+        return configured
     raise FileNotFoundError(
-        "Не найден service-account key. Задайте SAR_GOOGLE_SHEETS_KEY_FILE; содержимое ключа не выводится."
+        "Не найден service-account key. Задайте переменную окружения SAR_GOOGLE_SHEETS_KEY_FILE "
+        "с путём к JSON-ключу сервисного аккаунта; содержимое ключа не выводится."
     )
 
 
-def _number_format_for_header(header: Any) -> str | None:
+def _number_format_for_header(header: Any) -> Tuple[str, str] | None:
+    """Возвращает кортеж (numberFormat.type, pattern) для Google Sheets API."""
     key = str(header).lower()
     if "pass_rate" in key or "pass_fraction" in key:
-        return "0.0%"
+        return ("PERCENT", "0.0%")
     if any(token in key for token in (
         "temporal_count", "patch_size", "overlap", "crop_px", "tile_count", "scene_count",
         "completed_runs", "skipped_runs", "pass_count", "win",
     )):
-        return "0"
+        return ("NUMBER", "0")
     if any(token in key for token in ("judge2_rmse_pct", "rmse", "psnr", "enl", "looks_est", "взглядов")):
-        return "0.00"
-    if any(token in key for token in ("скор", "judge1_score", "mse_ln", "var(ln r)", "judge1_var_ln_r", "psi1", "d_rho", "moran")):
-        return "0.0000"
+        return ("NUMBER", "0.00")
+    if any(token in key for token in (
+        "скор", "judge1_score", "mse_ln", "var(ln r)", "judge1_var_ln_r",
+        "psi1", "rho_s", "d_rho", "moran",
+    )):
+        return ("NUMBER", "0.0000")
     if any(token in key for token in ("elapsed_seconds", "speed", "скорость", "time_ms")):
-        return "0.0000"
-    if any(token in key for token in ("bias_db", "bias (", "epi", "ssi", "smpi", "ratio_var", "var(r)", "ssim")):
-        return "0.000"
+        return ("NUMBER", "0.0000")
+    if any(token in key for token in (
+        "bias_db", "bias_vv", "bias_vh", "bias (", "fire_drop",
+        "epi", "ssi", "smpi", "ratio_var", "var(r)", "ssim",
+    )):
+        return ("NUMBER", "0.000")
     return None
 
 
@@ -142,6 +144,13 @@ def _format_requests(sheet_id: int, title: str, rows: Sequence[Sequence[Any]]) -
             "fields": "userEnteredFormat(backgroundColor,textFormat,horizontalAlignment,verticalAlignment,wrapStrategy)",
         }
     })
+    if row_count <= 1:
+        requests.append({
+            "autoResizeDimensions": {"dimensions": {"sheetId": sheet_id, "dimension": "COLUMNS",
+                                                      "startIndex": 0, "endIndex": column_count}}
+        })
+        return requests
+
     requests.append({
         "repeatCell": {
             "range": {"sheetId": sheet_id, "startRowIndex": 1, "endRowIndex": row_count,
@@ -152,13 +161,14 @@ def _format_requests(sheet_id: int, title: str, rows: Sequence[Sequence[Any]]) -
     })
     headers = rows[0] if rows else []
     for column_index, header in enumerate(headers):
-        pattern = _number_format_for_header(header)
-        if pattern:
+        fmt_spec = _number_format_for_header(header)
+        if fmt_spec:
+            fmt_type, pattern = fmt_spec
             requests.append({
                 "repeatCell": {
                     "range": {"sheetId": sheet_id, "startRowIndex": 1, "endRowIndex": row_count,
                               "startColumnIndex": column_index, "endColumnIndex": column_index + 1},
-                    "cell": {"userEnteredFormat": {"numberFormat": {"type": "NUMBER", "pattern": pattern}}},
+                    "cell": {"userEnteredFormat": {"numberFormat": {"type": fmt_type, "pattern": pattern}}},
                     "fields": "userEnteredFormat.numberFormat",
                 }
             })
@@ -190,6 +200,7 @@ def _format_requests(sheet_id: int, title: str, rows: Sequence[Sequence[Any]]) -
             ("UNDER_SMOOTH", {"red": 1.0, "green": 0.97, "blue": 0.78}),
             ("BIAS_FAIL", {"red": 0.97, "green": 0.76, "blue": 0.76}),
             ("RATIO_EXPLODE", {"red": 0.97, "green": 0.76, "blue": 0.76}),
+            ("NAN_OUTPUT", {"red": 0.97, "green": 0.76, "blue": 0.76}),
             ("IDENTITY_DEGEN", {"red": 0.97, "green": 0.76, "blue": 0.76}),
         ):
             requests.append({
@@ -234,7 +245,8 @@ def _format_requests(sheet_id: int, title: str, rows: Sequence[Sequence[Any]]) -
             requests.append({"addConditionalFormatRule": {"rule": {"ranges": [rng], "gradientRule": gradient}, "index": rule_index}})
             rule_index += 1
 
-        # Привязываем градиент по имени заголовка, а не жёсткому индексу колонки (схема расширяется безопасно).
+        # Привязываем градиент по имени заголовка; константы полигона (L, psi1(L), rho_s) не раскрашиваем.
+        # EPI -> больше = лучше (сохранение границ); Var(r) не монотонна (цель 1/L), поэтому без монотонного градиента.
         header_gradient_specs = {
             "Судья 2: RMSE (%)": (True, False, False),
             "Судья 2: MSE_ln": (True, False, False),
@@ -242,15 +254,14 @@ def _format_requests(sheet_id: int, title: str, rows: Sequence[Sequence[Any]]) -
             "Судья 1: Скор [0..1]": (False, False, False),
             "Судья 1: Bias (дБ)": (False, True, False),
             "Судья 1: d_rho": (False, True, False),
-            "Оценка взглядов L": (False, False, False),
             "ENL": (False, False, False),
-            "EPI": (False, False, True),
+            "EPI": (False, False, False),
             "Bias (дБ)": (False, True, False),
             "SSI": (True, False, False),
             "SMPI": (True, False, False),
-            "Var(r)": (True, False, False),
             "Moran's I": (False, True, False),
             "VH: Скор Судьи 1": (False, False, False),
+            "VH: Судья 2 RMSE (%)": (True, False, False),
             "VH: Bias (дБ)": (False, True, False),
             "PSNR (дБ)": (False, False, False),
             "SSIM": (False, False, False),
@@ -272,6 +283,7 @@ def _format_requests(sheet_id: int, title: str, rows: Sequence[Sequence[Any]]) -
                 ("UNDER_SMOOTH", {"red": 1.0, "green": 0.97, "blue": 0.78}),
                 ("BIAS_FAIL", {"red": 0.97, "green": 0.76, "blue": 0.76}),
                 ("RATIO_EXPLODE", {"red": 0.97, "green": 0.76, "blue": 0.76}),
+                ("NAN_OUTPUT", {"red": 0.97, "green": 0.76, "blue": 0.76}),
                 ("IDENTITY_DEGEN", {"red": 0.97, "green": 0.76, "blue": 0.76}),
             ):
                 requests.append({
@@ -352,7 +364,7 @@ def sync_google_sheets(
         api.values().update(
             spreadsheetId=spreadsheet_id,
             range=f"'{escaped_title}'!A1",
-            valueInputOption="USER_ENTERED",
+            valueInputOption="RAW",
             body={"values": [list(row) for row in rows]},
         ).execute()
 
@@ -366,6 +378,14 @@ def sync_google_sheets(
         old_rules = sheet.get("conditionalFormats", [])
         for rule_index in reversed(range(len(old_rules))):
             format_requests.append({"deleteConditionalFormatRule": {"sheetId": sheet_id, "index": rule_index}})
+        # Сбрасываем устаревшее форматирование ячеек за пределами актуальной таблицы
+        format_requests.append({
+            "repeatCell": {
+                "range": {"sheetId": sheet_id},
+                "cell": {},
+                "fields": "userEnteredFormat",
+            }
+        })
         format_requests.extend(_format_requests(sheet_id, title, rows))
         print(f"Записан и прочитан лист '{title}': {row_count}x{column_count}, ячеек сверено={results[title][1]}")
 

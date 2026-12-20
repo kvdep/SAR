@@ -6,7 +6,7 @@ from __future__ import annotations
 import csv
 import math
 import os
-from typing import Any, Dict, Iterable, List, Mapping, Sequence, Tuple
+from typing import Any, List, Mapping, Tuple
 
 
 BENCHMARK_HEADERS = [
@@ -19,6 +19,7 @@ BENCHMARK_HEADERS = [
     "Судья 1: Bias (дБ)",
     "Судья 1: Var(ln r)",
     "Судья 1: Цель psi1(L)",
+    "Судья 1: Цель rho_s",
     "Судья 1: d_rho",
     "Оценка взглядов L",
     "ENL",
@@ -30,6 +31,7 @@ BENCHMARK_HEADERS = [
     "Moran's I",
     "VH: Скор Судьи 1",
     "VH: Bias (дБ)",
+    "VH: Судья 2 RMSE (%)",
     "PSNR (дБ)",
     "SSIM",
 ]
@@ -38,11 +40,11 @@ _SORT_METRICS = (
     "judge2_rmse_pct",
     "judge2_mse_ln",
     "speed_sec",
-    # ВАЖНО: judge1_score направлен вверх (чем выше, тем лучше -> знак минус при сортировке).
     "judge1_score",
     "judge1_bias_db",
     "judge1_var_ln_r",
     "judge1_psi1_target",
+    "judge1_rho_s_target",
     "judge1_d_rho",
     "looks_est",
     "enl",
@@ -54,34 +56,30 @@ _SORT_METRICS = (
     "moran_i",
     "vh_judge1_score",
     "vh_bias_db",
+    "vh_judge2_rmse_pct",
     "psnr",
     "ssim",
 )
 
-_ROW_METRICS = (
-    "judge2_rmse_pct",
-    "judge2_mse_ln",
-    "speed_sec",
-    "judge1_score",
-    "judge1_bias_db",
-    "judge1_var_ln_r",
-    "judge1_psi1_target",
-    "judge1_d_rho",
-    "looks_est",
-    "enl",
-    "epi",
-    "bias_db",
-    "ssi",
-    "smpi",
-    "ratio_var",
-    "moran_i",
-    "vh_judge1_score",
-    "vh_bias_db",
-    "psnr",
-    "ssim",
-)
+_ROW_METRICS = _SORT_METRICS
 
-_DESCENDING_METRICS = {"judge1_score", "vh_judge1_score", "enl", "psnr", "ssim"}
+# Метрики, где больше = лучше (сортировка по убыванию)
+_DESCENDING_METRICS = {"judge1_score", "vh_judge1_score", "enl", "epi", "psnr", "ssim"}
+
+# Знаковые метрики с целью 0.0 (сортировка по |val|, чтобы -26 дБ не считалось лучше 0.0 дБ)
+_ABS_ZERO_TARGET_METRICS = {"judge1_bias_db", "bias_db", "vh_bias_db", "judge1_d_rho"}
+
+# Иерархия групп вердиктов: PASS (0) < MIXED (1) < прочие не-аварийные (2) < критические аварии (3)
+_VERDICT_TIERS = {
+    "PASS": 0,
+    "MIXED": 1,
+    "UNDER_SMOOTH": 2,
+    "OVER_SMOOTH": 2,
+    "IDENTITY_DEGEN": 2,
+    "BIAS_FAIL": 2,
+    "RATIO_EXPLODE": 3,
+    "NAN_OUTPUT": 3,
+}
 
 
 def _sort_number(metrics: Mapping[str, Any], key: str) -> float:
@@ -93,16 +91,24 @@ def _sort_number(metrics: Mapping[str, Any], key: str) -> float:
     return value if math.isfinite(value) else math.inf
 
 
+def _metric_sort_component(metrics: Mapping[str, Any], key: str) -> float:
+    val = _sort_number(metrics, key)
+    if not math.isfinite(val):
+        return math.inf
+    if key in _DESCENDING_METRICS:
+        return -val
+    if key in _ABS_ZERO_TARGET_METRICS:
+        return abs(val)
+    return val
+
+
 def sort_benchmark_items(results: Mapping[str, Mapping[str, Any]]) -> List[Tuple[str, Mapping[str, Any]]]:
-    """Сначала PASS, затем RMSE, MSE_ln, скорость, непрерывный скор Судьи 1 (по убыванию) и остальные столбцы."""
-    def key(item: Tuple[str, Mapping[str, Any]]) -> tuple[Any, ...]:
+    """Сортирует методы: группа вердикта (PASS < MIXED < прочие < аварии), затем RMSE, MSE_ln, скорость, скор Судьи 1 и остальные метрики."""
+    def key(item: Tuple[str, Mapping[str, Any]]) -> Tuple[Any, ...]:
         filter_id, metrics = item
         status = str(metrics.get("judge1_status") or "N/A")
-        verdict_group = 0 if status == "PASS" else 1
-        metric_tuple = tuple(
-            (-_sort_number(metrics, m) if (m in _DESCENDING_METRICS and math.isfinite(_sort_number(metrics, m))) else _sort_number(metrics, m))
-            for m in _SORT_METRICS
-        )
+        verdict_group = _VERDICT_TIERS.get(status, 2)
+        metric_tuple = tuple(_metric_sort_component(metrics, m) for m in _SORT_METRICS)
         return (verdict_group, *metric_tuple, status, filter_id)
 
     return sorted(results.items(), key=key)

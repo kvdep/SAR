@@ -133,13 +133,28 @@ def main() -> None:
                     print(f"CSV абляции 315 прочитан: {csv_path}")
 
     all_best_csv = os.path.join(ablation_root, "all_42_methods_best.csv")
+    remove_titles = list(LEGACY_GT_SHEET_TITLES)
     if os.path.isfile(all_best_csv):
         rows_best = load_csv_rows(all_best_csv)
-        sheet_title = f"Лучшие по всем {max(len(rows_best) - 1, 42)} методам"
+        n_methods = max(len(rows_best) - 1, 42)
+        sheet_title = f"Лучшие по всем {n_methods} методам"
         tables[sheet_title] = rows_best
+        if sheet_title != "Лучшие по всем 42 методам":
+            remove_titles.append("Лучшие по всем 42 методам")
         print(f"Сводный CSV лучших ({max(len(rows_best) - 1, 0)}) прочитан: {all_best_csv}")
 
-    verified = sync_google_sheets(tables, remove_titles=LEGACY_GT_SHEET_TITLES)
+    seasonal_res_dir = os.path.join(base_dir, "Сезонные_окна_RABASAR", "results")
+    for title, fname in (
+        ("Сезоны RABASAR — холодный старт", "season_coldstart_metrics.csv"),
+        ("Сезоны RABASAR — инвариантность", "season_speckle_invariance.csv"),
+        ("Сезоны RABASAR — покрытие в году", "season_annual_uptime_days.csv"),
+    ):
+        csv_p = os.path.join(seasonal_res_dir, fname)
+        if os.path.isfile(csv_p):
+            tables[title] = load_csv_rows(csv_p)
+            print(f"Сезонный CSV прочитан: {csv_p}")
+
+    verified = sync_google_sheets(tables, remove_titles=remove_titles)
     print(f"Готово: Google Sheets подтвердили чтением {len(verified)} листов.")
 
 

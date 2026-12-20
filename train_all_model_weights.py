@@ -46,7 +46,7 @@ if hasattr(sys.stdout, "reconfigure"):
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 CODE_DIR = os.path.join(BASE_DIR, "HTML Визуализация", "код")
-DATA_DIR = os.path.join(BASE_DIR, "HTML Визуализация", "temp", "data_cache")
+DATA_DIR = os.path.join(BASE_DIR, "data_cache")
 WEIGHTS_DIR = os.path.join(BASE_DIR, "HTML Визуализация", "веса")
 sys.path.insert(0, CODE_DIR)
 
@@ -64,16 +64,16 @@ FOLD_B_TRAIN = ("rome", "serre_poncon", "city", "water")       # test -> beneven
 
 
 def generate_correlated_s1_speckle(shape: tuple[int, int], looks: float = 4.4, rng: np.random.Generator | None = None) -> np.ndarray:
-    """Генерирует единичный мультипликативный спекл Sentinel-1 IW GRD (mean=1, ENL~4.4, rho(1)~0.386).
+    """Генерирует единичный мультипликативный коррелированный спекл Sentinel-1 (mean=1, ENL~looks).
 
-    1D-ядро [0.148, 0.704, 0.148] даёт rho(1) = 2*0.148*0.704 / (2*0.148^2 + 0.704^2) = 0.3863.
-    Дисперсия от 2D-ядра уменьшается в (0.539424)^2 = 0.2910 раза, поэтому исходный Гамма-шум
-    берётся с параметром L_0 = looks * 0.2910, обеспечивая итоговый ENL = looks после свёртки.
+    Вес сглаживания `a` случайно выбирается в [0.15, 0.27], покрывая весь диапазон реальных
+    lag-1 автокорреляций от GRD (rho~0.38) до RTC 10 м (rho~0.68) при сохранении ENL = looks.
     """
     gen = rng if rng is not None else np.random.default_rng()
-    k1 = np.array([0.148, 0.704, 0.148], dtype=np.float64)
+    a = float(gen.uniform(0.15, 0.27))
+    k1 = np.array([a, 1.0 - 2.0 * a, a], dtype=np.float64)
     k2 = np.outer(k1, k1)
-    energy_2d = float(np.sum(k2 * k2))  # ~0.2910
+    energy_2d = float(np.sum(k2 * k2))
     l0 = max(looks * energy_2d, 0.5)
     raw_gamma = gen.gamma(shape=l0, scale=1.0 / l0, size=shape).astype(np.float64)
     corr = ndimage.convolve(raw_gamma, k2, mode="reflect")
@@ -240,11 +240,18 @@ def train_model_experiment(
     scaler = torch.amp.GradScaler("cuda", enabled=(device.type == "cuda"))
 
     N = t_noisy.shape[0]
+    n_val = max(16, N // 10) if N >= 64 else 0
+    n_train = N - n_val
+    val_x = t_noisy[n_train:] if n_val > 0 else None
+    val_y = t_clean[n_train:] if n_val > 0 else None
+    best_val = float("inf")
+    best_state = None
     t0 = time.time()
     for epoch in range(1, epochs + 1):
-        perm = torch.randperm(N)
+        model.train()
+        perm = torch.randperm(n_train)
         epoch_loss, batches = 0.0, 0
-        for b in range(0, N, batch_size):
+        for b in range(0, n_train, batch_size):
             idx = perm[b:b + batch_size]
             bx = t_noisy[idx].to(device, non_blocking=True)
             by = t_clean[idx].to(device, non_blocking=True)
@@ -252,10 +259,7 @@ def train_model_experiment(
 
             with torch.amp.autocast("cuda", enabled=(device.type == "cuda")):
                 if loss_type == "blindspot_gamma":
-                    # Маскируем случайные 4% центров кольцевым средним на расстоянии >= 2 px (вне PSF S1 GRD),
-                    # вместо 1-px сдвига roll(..., 1), который пропускал корреляцию спекла r=0.38.
                     mask = (torch.rand_like(bx) < 0.04)
-                    # Усредняем 4 отсчёта с шагом 2 px вне ядра 3x3 PSF
                     bx_ring = 0.25 * (
                         torch.roll(bx, 2, dims=2) + torch.roll(bx, -2, dims=2) +
                         torch.roll(bx, 2, dims=3) + torch.roll(bx, -2, dims=3)
@@ -265,20 +269,16 @@ def train_model_experiment(
                 else:
                     pred = model(bx)
 
-            # Расчёт лоссов строго в FP32 без верхнего искусственного клиппинга max=5.0 ярких целей
             pred_f = torch.clamp(pred.float(), min=1e-5, max=1e4)
             bx_f = torch.clamp(bx.float(), min=1e-5, max=1e4)
             by_f = torch.clamp(by.float(), min=1e-5, max=1e4)
 
             if loss_type == "blindspot_gamma":
-                # Дополнительно отбираем центр при помощи y_ring только по несоседней PSF зоне
                 nll = torch.log(pred_f) + (bx_f / pred_f)
                 loss_nll = (nll * mask.float()).sum() / (mask.float().sum() + 1e-8)
                 bias_pen = torch.abs(pred_f.mean(dim=(2, 3)) - bx_f.mean(dim=(2, 3))).mean()
                 loss = loss_nll + 0.5 * bias_pen
             elif loss_type == "gamma_mle":
-                # Точное правдоподобие Гамма против независимой/чистой цели by_f (НЕ против входа bx_f,
-                # иначе глобальный минимум log(pred)+bx/pred вырождался в тождество pred = bx!).
                 nll = (torch.log(pred_f) + (by_f / pred_f)).mean()
                 edge_l1 = F.l1_loss(torch.log(pred_f), torch.log(by_f))
                 bias_pen = torch.abs(pred_f.mean(dim=(2, 3)) - by_f.mean(dim=(2, 3))).mean()
@@ -288,7 +288,7 @@ def train_model_experiment(
                 loss_charb = torch.sqrt(diff ** 2 + 1e-6).mean()
                 bias_pen = torch.abs(pred_f.mean(dim=(2, 3)) - by_f.mean(dim=(2, 3))).mean()
                 loss = loss_charb + 0.25 * bias_pen
-            else:  # unbiased_sar: безклиппинговая согласованность + градиенты + нулевой сдвиг среднего
+            else:
                 l1_lin = F.l1_loss(pred_f, by_f)
                 l1_log = F.l1_loss(torch.log(pred_f), torch.log(by_f))
                 gx_p = torch.log(pred_f[:, :, :, 1:]) - torch.log(pred_f[:, :, :, :-1])
@@ -310,9 +310,30 @@ def train_model_experiment(
             epoch_loss += loss.item()
             batches += 1
         scheduler.step()
+
+        val_metric = epoch_loss / max(batches, 1)
+        if val_x is not None and val_y is not None:
+            model.eval()
+            v_losses = []
+            with torch.inference_mode():
+                for vb in range(0, n_val, batch_size):
+                    vx = val_x[vb:vb + batch_size].to(device)
+                    vy = val_y[vb:vb + batch_size].to(device)
+                    vp = torch.clamp(model(vx).float(), min=1e-5, max=1e4)
+                    vy_f = torch.clamp(vy.float(), min=1e-5, max=1e4)
+                    v_losses.append(float(F.l1_loss(torch.log(vp), torch.log(vy_f)).item()))
+            if v_losses:
+                val_metric = float(np.mean(v_losses))
+        if math.isfinite(val_metric) and val_metric < best_val:
+            best_val = val_metric
+            best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
+
         if epoch % 5 == 0 or epoch == 1 or epoch == epochs:
-            print(f"  [{model_name}] Эпоха [{epoch:02d}/{epochs:02d}] Loss: {epoch_loss / max(batches, 1):.5f}", flush=True)
-    print(f"  [{model_name}] Обучение завершено за {time.time() - t0:.1f} сек.", flush=True)
+            print(f"  [{model_name}] Эпоха [{epoch:02d}/{epochs:02d}] TrainLoss: {epoch_loss / max(batches, 1):.5f} | ValLogL1: {val_metric:.5f}", flush=True)
+
+    if best_state is not None:
+        model.load_state_dict({k: v.to(device) for k, v in best_state.items()})
+    print(f"  [{model_name}] Обучение завершено за {time.time() - t0:.1f} сек. (best_val={best_val:.5f})", flush=True)
     return model.eval()
 
 

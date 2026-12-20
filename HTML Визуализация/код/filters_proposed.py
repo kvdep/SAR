@@ -12,14 +12,16 @@
 from __future__ import annotations
 
 import math
-from typing import Any, Dict, Optional, Tuple, Union
+from typing import Any, Dict, Optional, Tuple
 import numpy as np
 import scipy.ndimage as ndimage
+import scipy.special as special
+from PIL import Image
 
 try:
-    from .filter_registry import register_filter
+    from .filter_registry import SAR_NODATA_EPS, register_filter
 except ImportError:
-    from filter_registry import register_filter
+    from filter_registry import SAR_NODATA_EPS, register_filter
 
 
 # -----------------------------------------------------------------------------
@@ -71,11 +73,13 @@ def _apply_quegan_yu_1ch(
     temporal_positions: Optional[list[int]] = None,
 ) -> np.ndarray:
     """Вычисляет многовременной фильтр Квегана-Ю для одного канала:
-    I_hat_k = (<I_k> / M) * sum_{m=1}^M (I_m / <I_m>)
-    где <I_m> - локальное пространственное среднее окна win x win.
+    I_hat_k = (<I_k> / M_valid) * sum_{m valid} (I_m / <I_m>)
+    где <I_m> - локальное пространственное среднее окна win x win строго по валидным пикселям.
     """
     win = _validate_quegan_window(win)
-    img_c = np.maximum(img_current.astype(np.float64), 1e-8)
+    img_raw = np.asarray(img_current, dtype=np.float64)
+    target_valid = np.isfinite(img_raw) & (img_raw > SAR_NODATA_EPS)
+    img_c = np.maximum(np.where(np.isfinite(img_raw), img_raw, 1e-8), 1e-8)
     if temporal_stack is None:
         return img_c.astype(np.float32)
 
@@ -85,27 +89,45 @@ def _apply_quegan_yu_1ch(
     if stack.ndim != 3 or stack.shape[0] == 0:
         raise ValueError("temporal_stack должен иметь форму (M, H, W) или (H, W)")
 
+    def _align_frame(frame: np.ndarray) -> np.ndarray:
+        fr = frame.astype(np.float64)
+        if fr.shape != img_c.shape:
+            fr = np.array(
+                Image.fromarray(fr.astype(np.float32)).resize(
+                    (img_c.shape[1], img_c.shape[0]), Image.Resampling.BILINEAR
+                ),
+                dtype=np.float64,
+            )
+        return fr
+
     if temporal_target_index is None:
-        distances = [float(np.mean((frame.astype(np.float64) - img_c) ** 2)) for frame in stack]
+        distances = [float(np.mean((_align_frame(frame) - img_c) ** 2)) for frame in stack]
         target_index = int(np.argmin(distances))
     else:
         if isinstance(temporal_target_index, bool) or int(temporal_target_index) != temporal_target_index:
             raise ValueError("temporal_target_index должен быть целым числом")
         target_index = int(temporal_target_index)
+
     indices = _select_temporal_indices(len(stack), target_index, temporal_count, temporal_positions)
     mean_k = _spatial_boxcar(img_c, win=win)
     norm_sum = np.zeros_like(img_c, dtype=np.float64)
+    valid_cnt = np.zeros_like(img_c, dtype=np.float64)
 
     for m in indices:
-        im_m = np.maximum(stack[m].astype(np.float64), 1e-8)
-        if im_m.shape != img_c.shape:
-            from PIL import Image
-            im_m = np.array(Image.fromarray(im_m).resize((img_c.shape[1], img_c.shape[0]), Image.Resampling.BILINEAR))
+        im_raw = _align_frame(stack[m])
+        m_valid = np.isfinite(im_raw) & (im_raw > SAR_NODATA_EPS)
+        im_m = np.maximum(np.where(np.isfinite(im_raw), im_raw, 1e-8), 1e-8)
         mean_m = _spatial_boxcar(im_m, win=win)
-        norm_sum += (im_m / mean_m)
+        ratio_m = im_m / mean_m
+        if np.any(m_valid):
+            norm_sum += np.where(m_valid, ratio_m, 0.0)
+            valid_cnt += m_valid.astype(np.float64)
+        else:
+            norm_sum += ratio_m
+            valid_cnt += 1.0
 
-    norm_avg = norm_sum / float(len(indices))
-    filt = mean_k * norm_avg
+    norm_avg = np.where(valid_cnt > 0.0, norm_sum / np.maximum(valid_cnt, 1.0), 1.0)
+    filt = np.where(target_valid | (~np.any(target_valid)), mean_k * norm_avg, img_c)
     return np.maximum(filt, 1e-8).astype(np.float32)
 
 
@@ -520,7 +542,6 @@ def _apply_dpad_1ch(
     looks = max(0.5, float(looks))
     win = max(1, int(win))
     cu_sq = 1.0 / looks
-    c_max_sq = (1.0 + 2.0 / np.sqrt(looks)) * cu_sq
     k = np.ones((win, win), dtype=np.float64) / (win * win)
     
     for t in range(n_iter):
@@ -538,7 +559,8 @@ def _apply_dpad_1ch(
         #   c_dpad = (1 + 1/ci^2) / (1 + 1/cu^2) == 1 - (1 - cu^2/ci^2)/(1 + cu^2),
         # ограниченный сверху 1.0 в однородной зоне (ci^2 <= cu^2) и обнуляемый на резких целях (ci^2 >= c_max^2).
         cu_sq_t = cu_sq * math.exp(-0.05 * t * dt)
-        c_max_sq_t = (1.0 + 2.0 / math.sqrt(max(looks, 1e-4))) * cu_sq_t
+        # Порог точечных целей Lopes et al.: c_max^2 = 1 + 2/L (в терминах cu_sq_t: 1 + 2*cu_sq_t)
+        c_max_sq_t = 1.0 + 2.0 * cu_sq_t
         c = (1.0 + 1.0 / np.maximum(ci_sq, 1e-8)) / (1.0 + 1.0 / max(cu_sq_t, 1e-8))
         c = np.where(ci_sq <= cu_sq_t, 1.0, c)
         c = np.where(ci_sq >= c_max_sq_t, 0.0, c)
@@ -607,7 +629,7 @@ def _apply_mulog_tv_1ch(
     u = np.zeros_like(y)
     rho = 2.0 * looks
     
-    for it in range(n_admm):
+    for _it in range(n_admm):
         v_tilde = v - u
         x_k = x.copy()
         for _ in range(4):
@@ -619,33 +641,29 @@ def _apply_mulog_tv_1ch(
         x = x_k
         
         target = x + u
-        tau_tv = lambda_tv / (rho + 1e-8)
+        tau_tv = max(lambda_tv / (rho + 1e-8), 1e-6)
         p_x = np.zeros_like(target)
         p_y = np.zeros_like(target)
-        sigma = 0.24
-        # ВНИМАНИЕ (критический баг исправлен 2026-12-09):
-        # При прямых разностях градиента grad_x = roll(-1) - id и обратных разностях дивергенции
-        # div_p = id - roll(+1) выполняется тождество div = -(grad^+)^T.
-        # Следовательно, градиент минимизации 0.5*||target - tau*div(p)||^2 по p имеет вид:
-        #   +tau * grad^+(target - tau*div(p)),
-        # поэтому шаг проекционного спуска Шамболя обязан вычитать (- sigma * grad), а НЕ прибавлять!
-        # Знак `+ sigma * grad` в старой версии выполнял анти-диффузию (усиливал спекл, ENL падал с 4.41 до 1.89).
-        for _ in range(10):
+        # Точная схема Шамболя (2004, Eq. 9): минимизация 0.5*||div(p) - target/tau_tv||^2 при ||p||_inf <= 1
+        # с границей устойчивости sigma <= 1/8 = 0.125.
+        sigma = 0.125
+        inv_tau_target = target / tau_tv
+        for _ in range(12):
             div_p = (p_x - np.roll(p_x, 1, axis=1)) + (p_y - np.roll(p_y, 1, axis=0))
             div_p[:, 0] = p_x[:, 0]
             div_p[0, :] = p_y[0, :]
             div_p[:, -1] = -p_x[:, -2] if target.shape[1] > 1 else 0.0
             div_p[-1, :] = -p_y[-2, :] if target.shape[0] > 1 else 0.0
-            
-            primal = target - tau_tv * div_p
-            grad_x = np.roll(primal, -1, axis=1) - primal
-            grad_y = np.roll(primal, -1, axis=0) - primal
+
+            u_dual = div_p - inv_tau_target
+            grad_x = np.roll(u_dual, -1, axis=1) - u_dual
+            grad_y = np.roll(u_dual, -1, axis=0) - u_dual
             grad_x[:, -1] = 0.0
             grad_y[-1, :] = 0.0
-            
+
             denom_p = 1.0 + sigma * np.sqrt(grad_x**2 + grad_y**2)
-            p_x = (p_x - sigma * grad_x) / denom_p
-            p_y = (p_y - sigma * grad_y) / denom_p
+            p_x = (p_x + sigma * grad_x) / denom_p
+            p_y = (p_y + sigma * grad_y) / denom_p
             
         div_p = (p_x - np.roll(p_x, 1, axis=1)) + (p_y - np.roll(p_y, 1, axis=0))
         div_p[:, 0] = p_x[:, 0]
@@ -716,9 +734,11 @@ def _apply_guided_nlm_1ch(
     w_sum = np.zeros_like(I)
     val_sum = np.zeros_like(I)
 
-    # Пилот 3x3 имеет ~9*L взглядов, поэтому статистическая гамма-дивергенция scales с looks
-    rej_thresh = looks * (1.0 + 2.0 / math.sqrt(looks))
-    h_sq = max(looks * (h_param ** 2), 0.1)
+    # При пилоте 3x3 (~9*L взглядов) статистика d_kl = looks * (P1/P2 + P2/P1 - 2) имеет дисперсию порядка O(1)
+    # независимо от looks, поэтому порог Неймана-Пирсона и параметр ядра h_sq НЕ должны домножаться на looks
+    # (иначе множитель looks в d_kl / h_sq и в d_kl <= rej_thresh полностью сокращается).
+    rej_thresh = 2.0 + 3.0 / math.sqrt(looks)
+    h_sq = max(h_param ** 2, 0.05)
 
     for dy in range(-radius, radius + 1):
         for dx in range(-radius, radius + 1):
@@ -784,7 +804,6 @@ def _apply_wavelet_bayes_1ch(img: np.ndarray, looks: float = 4.4, win: int = 5) 
     3. 1-уровневый прореженный Хаар заменён на 3-уровневое недецимированное (SWT / a-trous)
        вейвлет-преобразование Хаара, исключающее блочные артефакты 2x2.
     """
-    import scipy.special as special
     looks = max(0.5, float(looks))
     win = _validate_quegan_window(int(win))
     img64 = np.maximum(np.asarray(img, dtype=np.float64), 1e-8)
@@ -804,8 +823,17 @@ def _apply_wavelet_bayes_1ch(img: np.ndarray, looks: float = 4.4, win: int = 5) 
         hh = 0.25 * (c00 - c10 - c01 + c11)
         return ll, lh, hl, hh
 
-    def _invert_atrous(ll: np.ndarray, lh: np.ndarray, hl: np.ndarray, hh: np.ndarray) -> np.ndarray:
-        return ll + lh + hl + hh
+    def _invert_atrous(ll: np.ndarray, lh: np.ndarray, hl: np.ndarray, hh: np.ndarray, step: int) -> np.ndarray:
+        """Симметричный сопряжённый синтез SWT Хаара (нулевой пространственный сдвиг + точное обращение)."""
+        H, W = ll.shape
+        r00 = ll + lh + hl + hh
+        r10 = ll + lh - hl - hh
+        r01 = ll - lh + hl - hh
+        r11 = ll - lh - hl + hh
+        p10 = np.pad(r10, ((step, 0), (0, 0)), mode="reflect")[:H, :]
+        p01 = np.pad(r01, ((0, 0), (step, 0)), mode="reflect")[:, :W]
+        p11 = np.pad(r11, ((step, 0), (step, 0)), mode="reflect")[:H, :W]
+        return 0.25 * (r00 + p10 + p01 + p11)
 
     k = np.ones((win, win), dtype=np.float64) / float(win * win)
     n_pix = max(1, win * win)
@@ -834,17 +862,17 @@ def _apply_wavelet_bayes_1ch(img: np.ndarray, looks: float = 4.4, win: int = 5) 
     lh3_s = _shrink_subband(lh3, var_ft / 64.0)
     hl3_s = _shrink_subband(hl3, var_ft / 64.0)
     hh3_s = _shrink_subband(hh3, var_ft / 64.0)
-    rec2 = _invert_atrous(ll3, lh3_s, hl3_s, hh3_s)
+    rec2 = _invert_atrous(ll3, lh3_s, hl3_s, hh3_s, step=4)
 
     lh2_s = _shrink_subband(lh2, var_ft / 16.0)
     hl2_s = _shrink_subband(hl2, var_ft / 16.0)
     hh2_s = _shrink_subband(hh2, var_ft / 16.0)
-    rec1 = _invert_atrous(rec2, lh2_s, hl2_s, hh2_s)
+    rec1 = _invert_atrous(rec2, lh2_s, hl2_s, hh2_s, step=2)
 
     lh1_s = _shrink_subband(lh1, var_ft / 4.0)
     hl1_s = _shrink_subband(hl1, var_ft / 4.0)
     hh1_s = _shrink_subband(hh1, var_ft / 4.0)
-    rec = _invert_atrous(rec1, lh1_s, hl1_s, hh1_s)
+    rec = _invert_atrous(rec1, lh1_s, hl1_s, hh1_s, step=1)
 
     out_pre = np.exp(np.clip(rec, -16.0, 12.0))
     # Компенсация смещения Йенсена/Фишера-Типпетта только при ненулевом шуме (noise_presence > 0)
@@ -920,7 +948,9 @@ def _apply_directional_kuan_1ch(img: np.ndarray, looks: float = 4.4, win: int = 
     # В мультипликативном шуме Var(I) пропорциональна I^2, поэтому argmin(Var) систематически
     # выбирал секторы с заниженным сигналом (GamBias = -0.266 дБ, на реальных сценах -0.415 дБ).
     # Критерий минимума относительной дисперсии Var / Mean^2 масштабно-инвариантен к яркости сектора.
-    vars = [np.maximum(0.0, sq_m - m**2) for m, sq_m in zip(means, sq_means)]
+    n_ray = max(2, r + 1)
+    bessel = float(n_ray) / float(n_ray - 1)
+    vars = [np.maximum(0.0, sq_m - m**2) * bessel for m, sq_m in zip(means, sq_means)]
     ci2_list = [v / (m**2 + 1e-12) for v, m in zip(vars, means)]
 
     ci2_stack = np.stack(ci2_list, axis=0)
@@ -1112,9 +1142,9 @@ def _apply_sdd_ql_1ch(
             div_s[1:-1, :] += sy[1:-1, :] - sy[:-2, :]
             div_s[-1, :] += -sy[-2, :]
 
-        # Масштабируем линейный/лог-шаг под дисперсию спекла (~0.25) чтобы default lambda_tv=1.2 не взрывал решение
+        # Масштабируем лог-шаг под дисперсию спекла; знак '+' сглаживает локальные пики (div_s < 0 на пике -> b уменьшается)
         lam_eff = 0.20 * lambda_tv
-        b = g + f_hat - (0.5 * lam_eff * alpha) * div_s
+        b = g + f_hat + (0.5 * lam_eff * alpha) * div_s
         coeff = lam_eff * (1.0 - alpha)
 
         wx_prev = np.zeros_like(wx)

@@ -76,11 +76,17 @@ class Literature315MethodsTests(unittest.TestCase):
         stack_vh = np.stack([vh, vh * 1.1, vh * 0.9], axis=0)
 
         self.assertTrue(sar_server.pipeline_requires_temporal_stack([{"op": "RABASAR_DL", "kwargs": {}}]))
-        out_id_vv, _ = sar_server.execute_pipeline(
+        out_m1_vv, _ = sar_server.execute_pipeline(
             vv, vh, [{"op": "RABASAR_DL", "kwargs": {"temporal_count": 1}}],
             temporal_stack_vv=stack_vv, temporal_stack_vh=stack_vh, temporal_target_index=0,
         )
-        np.testing.assert_allclose(out_id_vv, np.maximum(vv, 1e-8), rtol=1e-5, atol=1e-6)
+        # При M=1 RABASAR-DL корректно падает в однокадровый SD-Nagao (повышает ENL и сохраняет среднее)
+        self.assertEqual(out_m1_vv.shape, vv.shape)
+        self.assertTrue(np.all(np.isfinite(out_m1_vv)) and float(out_m1_vv.min()) > 0.0)
+        enl_in = float(np.mean(vv) ** 2 / np.var(vv))
+        enl_out = float(np.mean(out_m1_vv) ** 2 / np.var(out_m1_vv))
+        self.assertGreater(enl_out, enl_in * 1.2)
+        self.assertAlmostEqual(float(np.mean(out_m1_vv)) / float(np.mean(vv)), 1.0, delta=0.10)
 
 
 if __name__ == "__main__":

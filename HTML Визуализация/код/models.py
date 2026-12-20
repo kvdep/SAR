@@ -57,15 +57,12 @@ class SAR_ResNet(nn.Module):
                 nn.init.zeros_(m.bias)
 
     def forward(self, y: torch.Tensor) -> torch.Tensor:
-        # Переведено из аддитивной `y - net(y)` в лог-мультипликативную форму:
-        # при линейном вычитании отрицательные остатки клиппились в 1e-6 -> Bias_r=+4.46 дБ и Var(r)=125351.
         y_pos = torch.clamp(y, min=1e-6)
         log_y = torch.log(y_pos)
         log_mean = log_y.mean(dim=(-2, -1), keepdim=True)
         gate = _zero_var_residual_gate(log_y)
-        log_residual = torch.clamp(self.net(log_y - log_mean), min=-6.0, max=6.0) * gate
-        x_hat = torch.exp(torch.clamp(log_y - log_residual, min=-14.0, max=8.0))
-        return torch.clamp(x_hat, min=1e-6)
+        log_residual = torch.clamp(self.net(log_y - log_mean), min=-4.0, max=4.0) * gate
+        return torch.clamp(y_pos * torch.exp(-log_residual), min=1e-6)
 
 
 # =========================================================================
@@ -87,9 +84,11 @@ class SAR_MERLIN_CNN(nn.Module):
         self.conv_out = nn.Conv2d(num_features * 7, in_channels, 1)
 
     def forward(self, y: torch.Tensor) -> torch.Tensor:
-        log_y = torch.log(torch.clamp(y, min=1e-6))
+        y_pos = torch.clamp(y, min=1e-6)
+        log_y = torch.log(y_pos)
+        z = log_y - log_y.mean(dim=(-2, -1), keepdim=True)
 
-        x0 = self.act(self.conv_in(log_y))
+        x0 = self.act(self.conv_in(z))
         x1 = self.act(self.d1(x0))
         c1 = torch.cat([x0, x1], dim=1)
 
@@ -108,10 +107,8 @@ class SAR_MERLIN_CNN(nn.Module):
         x6 = self.act(self.d6(c5))
         c6 = torch.cat([c5, x6], dim=1)
 
-        log_residual = self.conv_out(c6) * _zero_var_residual_gate(log_y)
-        log_x = log_y - log_residual
-        x_hat = torch.exp(torch.clamp(log_x, min=-14.0, max=8.0))
-        return torch.clamp(x_hat, min=1e-6)
+        log_residual = torch.clamp(self.conv_out(c6), min=-4.0, max=4.0) * _zero_var_residual_gate(log_y)
+        return torch.clamp(y_pos * torch.exp(-log_residual), min=1e-6)
 
 MERLIN_DenseDilated_CNN = SAR_MERLIN_CNN
 
@@ -166,9 +163,11 @@ class MERLIN_UNet_Base(nn.Module):
         self.out_conv = nn.Conv2d(base_ch, in_channels, 1)
 
     def forward(self, y: torch.Tensor) -> torch.Tensor:
-        log_y = torch.log(torch.clamp(y, min=1e-6))
+        y_pos = torch.clamp(y, min=1e-6)
+        log_y = torch.log(y_pos)
+        z = log_y - log_y.mean(dim=(-2, -1), keepdim=True)
 
-        e1 = self.enc1(log_y)
+        e1 = self.enc1(z)
         e2 = self.enc2(self.pool1(e1))
         b = self.bottleneck(self.pool2(e2))
 
@@ -182,10 +181,8 @@ class MERLIN_UNet_Base(nn.Module):
             d1 = F.interpolate(d1, size=e1.shape[2:], mode="bilinear", align_corners=False)
         d1 = self.dec1(torch.cat([d1, e1], dim=1))
 
-        log_residual = self.out_conv(d1) * _zero_var_residual_gate(log_y)
-        log_x = log_y - log_residual
-        x_hat = torch.exp(torch.clamp(log_x, min=-14.0, max=8.0))
-        return torch.clamp(x_hat, min=1e-6)
+        log_residual = torch.clamp(self.out_conv(d1), min=-4.0, max=4.0) * _zero_var_residual_gate(log_y)
+        return torch.clamp(y_pos * torch.exp(-log_residual), min=1e-6)
 
 
 # =========================================================================
@@ -236,9 +233,11 @@ class MERLIN_ResUNet_Deep(nn.Module):
         )
 
     def forward(self, y: torch.Tensor) -> torch.Tensor:
-        log_y = torch.log(torch.clamp(y, min=1e-6))
+        y_pos = torch.clamp(y, min=1e-6)
+        log_y = torch.log(y_pos)
+        z = log_y - log_y.mean(dim=(-2, -1), keepdim=True)
 
-        x0 = self.in_conv(log_y)
+        x0 = self.in_conv(z)
         e1 = self.res1(x0)
         e2 = self.res2(self.down1(e1))
         e3 = self.res3(self.down2(e2))
@@ -252,13 +251,10 @@ class MERLIN_ResUNet_Deep(nn.Module):
         d1 = self.up1(d2)
         if d1.shape[2:] != e1.shape[2:]:
             d1 = F.interpolate(d1, size=e1.shape[2:], mode="bilinear", align_corners=False)
-        # Подключён блок dec_res1 (ранее объявлялся в __init__ и хранился в весах, но не вызывался в forward).
         d1 = self.dec_res1(torch.cat([d1, e1], dim=1))
 
-        log_residual = self.out_conv(d1) * _zero_var_residual_gate(log_y)
-        log_x = log_y - log_residual
-        x_hat = torch.exp(torch.clamp(log_x, min=-14.0, max=8.0))
-        return torch.clamp(x_hat, min=1e-6)
+        log_residual = torch.clamp(self.out_conv(d1), min=-4.0, max=4.0) * _zero_var_residual_gate(log_y)
+        return torch.clamp(y_pos * torch.exp(-log_residual), min=1e-6)
 
 
 # =========================================================================
@@ -355,9 +351,11 @@ class MERLIN_AttnUNet_CBAM(nn.Module):
         self.out_conv = nn.Conv2d(base_ch, in_channels, 1)
 
     def forward(self, y: torch.Tensor) -> torch.Tensor:
-        log_y = torch.log(torch.clamp(y, min=1e-6))
+        y_pos = torch.clamp(y, min=1e-6)
+        log_y = torch.log(y_pos)
+        z = log_y - log_y.mean(dim=(-2, -1), keepdim=True)
 
-        e1 = self.enc1(log_y)
+        e1 = self.enc1(z)
         attn_e1 = self.cbam1(e1)
 
         e2 = self.enc2(self.pool1(e1))
@@ -375,10 +373,8 @@ class MERLIN_AttnUNet_CBAM(nn.Module):
             d1 = F.interpolate(d1, size=attn_e1.shape[2:], mode="bilinear", align_corners=False)
         d1 = self.dec1(torch.cat([d1, attn_e1], dim=1))
 
-        log_residual = self.out_conv(d1) * _zero_var_residual_gate(log_y)
-        log_x = log_y - log_residual
-        x_hat = torch.exp(torch.clamp(log_x, min=-14.0, max=8.0))
-        return torch.clamp(x_hat, min=1e-6)
+        log_residual = torch.clamp(self.out_conv(d1), min=-4.0, max=4.0) * _zero_var_residual_gate(log_y)
+        return torch.clamp(y_pos * torch.exp(-log_residual), min=1e-6)
 
 
 # =========================================================================
@@ -452,8 +448,10 @@ class MERLIN_Scale_Study(nn.Module):
         self.conv_out = nn.Conv2d(num_features * (depth + 1), in_channels, 1)
 
     def forward(self, y: torch.Tensor) -> torch.Tensor:
-        log_y = torch.log(torch.clamp(y, min=1e-6))
-        x0 = self.act(self.conv_in(log_y))
+        y_pos = torch.clamp(y, min=1e-6)
+        log_y = torch.log(y_pos)
+        z = log_y - log_y.mean(dim=(-2, -1), keepdim=True)
+        x0 = self.act(self.conv_in(z))
         accum = [x0]
         for layer in self.d_layers:
             inp = torch.cat(accum, dim=1)
@@ -461,10 +459,8 @@ class MERLIN_Scale_Study(nn.Module):
             accum.append(x_next)
 
         cat_all = torch.cat(accum, dim=1)
-        log_residual = self.conv_out(cat_all) * _zero_var_residual_gate(log_y)
-        log_x = log_y - log_residual
-        x_hat = torch.exp(torch.clamp(log_x, min=-14.0, max=8.0))
-        return torch.clamp(x_hat, min=1e-6)
+        log_residual = torch.clamp(self.conv_out(cat_all), min=-4.0, max=4.0) * _zero_var_residual_gate(log_y)
+        return torch.clamp(y_pos * torch.exp(-log_residual), min=1e-6)
 
 
 # =========================================================================
@@ -539,14 +535,14 @@ class SAR_YOLO26(nn.Module):
 
     def forward(self, y: torch.Tensor) -> torch.Tensor:
         if self.use_log_residual:
-            log_y = torch.log(torch.clamp(y, min=1e-6))
-            x = self.stem(log_y)
+            y_pos = torch.clamp(y, min=1e-6)
+            log_y = torch.log(y_pos)
+            z = log_y - log_y.mean(dim=(-2, -1), keepdim=True)
+            x = self.stem(z)
             for b in self.blocks:
                 x = b(x)
-            log_residual = self.head(x) * _zero_var_residual_gate(log_y)
-            log_x = log_y - log_residual
-            x_hat = torch.exp(torch.clamp(log_x, min=-14.0, max=8.0))
-            return torch.clamp(x_hat, min=1e-6)
+            log_residual = torch.clamp(self.head(x), min=-4.0, max=4.0) * _zero_var_residual_gate(log_y)
+            return torch.clamp(y_pos * torch.exp(-log_residual), min=1e-6)
         else:
             y_pos = torch.clamp(y, min=1e-6)
             gate = _zero_var_residual_gate(torch.log(y_pos))
@@ -640,14 +636,14 @@ class SAR_Restormer_V2(nn.Module):
         )
 
     def forward(self, y: torch.Tensor) -> torch.Tensor:
-        log_y = torch.log(torch.clamp(y, min=1e-6))
-        feat = self.embed(log_y)
+        y_pos = torch.clamp(y, min=1e-6)
+        log_y = torch.log(y_pos)
+        z = log_y - log_y.mean(dim=(-2, -1), keepdim=True)
+        feat = self.embed(z)
         for blk in self.blocks:
             feat = blk(feat)
-        log_residual = self.proj_out(feat) * _zero_var_residual_gate(log_y)
-        log_x = log_y - log_residual
-        x_hat = torch.exp(torch.clamp(log_x, min=-14.0, max=8.0))
-        return torch.clamp(x_hat, min=1e-6)
+        log_residual = torch.clamp(self.proj_out(feat), min=-4.0, max=4.0) * _zero_var_residual_gate(log_y)
+        return torch.clamp(y_pos * torch.exp(-log_residual), min=1e-6)
 
 SAR_Restormer = SAR_Restormer_V2
 SAR_ResNet_Study = SAR_ResNet
@@ -797,6 +793,69 @@ class SAR_RPN_ConvNeXt(nn.Module):
         z_mean = z.mean(dim=(-2, -1), keepdim=True)
         gate = _zero_var_residual_gate(z)
         r = self.forward_residual(z - z_mean) * gate
-        log_x = z - r
-        return torch.clamp(torch.exp(torch.clamp(log_x, min=-14.0, max=8.0)), min=1e-6)
+        return torch.clamp(y_pos * torch.exp(-r), min=1e-6)
+
+
+class ConvNeXtBlockK(nn.Module):
+    """Изотропный блок ConvNeXt с настраиваемым ядром глубинной свёртки (по умолчанию 5x5 для резкости границ)."""
+    def __init__(self, dim: int = 64, kernel_size: int = 5, layer_scale_init: float = 1e-4):
+        super().__init__()
+        pad = kernel_size // 2
+        self.dwconv = nn.Conv2d(dim, dim, kernel_size=kernel_size, padding=pad, groups=dim)
+        self.norm = LayerNorm2d(dim)
+        self.pwconv1 = nn.Conv2d(dim, dim * 4, kernel_size=1)
+        self.act = nn.GELU()
+        self.pwconv2 = nn.Conv2d(dim * 4, dim, kernel_size=1)
+        self.gamma = nn.Parameter(layer_scale_init * torch.ones(1, dim, 1, 1))
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        y = self.dwconv(x)
+        y = self.norm(y)
+        y = self.pwconv1(y)
+        y = self.act(y)
+        y = self.pwconv2(y)
+        return x + self.gamma * y
+
+
+class SAR_Ratio_RPN_ConvNeXt(nn.Module):
+    """Калиброванная по дисперсии отношения сеть ConvNeXt для RABASAR.
+
+    Принимает положительное отношение tau_t > 0 и целевую СКО лог-спекла sigma_tgt = sqrt(Var(ln tau)),
+    вычисленную аналитически из (L, M) и режима суперизображения (AM inclusive или LOO).
+    Сохраняет масштабную эквивариантность (ScaleErr=0) и константный инвариант (ConstErr=0).
+    """
+    def __init__(self, dim: int = 64, depth: int = 3, kernel_size: int = 5):
+        super().__init__()
+        self.dim = dim
+        self.depth = depth
+        self.kernel_size = kernel_size
+        # 2 входных канала: центрированный логарифм z_c и карта целевой СКО шума sigma_tgt
+        self.stem = nn.Conv2d(2, dim, kernel_size=3, padding=1)
+        self.blocks = nn.ModuleList([ConvNeXtBlockK(dim, kernel_size=kernel_size) for _ in range(depth)])
+        self.head = nn.Conv2d(dim, 1, kernel_size=3, padding=1)
+
+    def forward_residual(self, z_centered: torch.Tensor, sigma_tgt: torch.Tensor) -> torch.Tensor:
+        if sigma_tgt.ndim == 0:
+            s_map = torch.full_like(z_centered, float(sigma_tgt.item()))
+        elif sigma_tgt.shape != z_centered.shape:
+            s_map = sigma_tgt.view(-1, 1, 1, 1).expand_as(z_centered)
+        else:
+            s_map = sigma_tgt
+        inp = torch.cat([z_centered, s_map], dim=1)
+        feat = self.stem(inp)
+        for blk in self.blocks:
+            feat = blk(feat)
+        return torch.clamp(self.head(feat), min=-4.0, max=4.0)
+
+    def forward(self, y: torch.Tensor, sigma_tgt: Optional[torch.Tensor] = None) -> torch.Tensor:
+        y_pos = torch.clamp(y, min=1e-6)
+        z = torch.log(y_pos)
+        z_mean = z.mean(dim=(-2, -1), keepdim=True)
+        if sigma_tgt is None:
+            # Дефолт для M=3, L=4.4 (inclusive AM): sqrt(psi_1(4.4) - psi_1(13.2)) = 0.4199
+            sigma_tgt = torch.full((y.shape[0], 1, 1, 1), 0.4199, device=y.device, dtype=y.dtype)
+        gate = _zero_var_residual_gate(z)
+        r = self.forward_residual(z - z_mean, sigma_tgt) * gate
+        return torch.clamp(y_pos * torch.exp(-r), min=1e-6)
+
 

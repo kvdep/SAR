@@ -36,7 +36,14 @@ except ImportError:
 LITERATURE_MODELS: Dict[str, nn.Module] = {}
 
 
-def _get_lit_model(name: str) -> Optional[nn.Module]:
+def _validate_positive_looks(looks: float, name: str = "looks") -> float:
+    val = float(looks)
+    if not math.isfinite(val) or val <= 0.0:
+        raise ValueError(f"{name} должен быть конечным числом > 0, получено: {looks!r}")
+    return val
+
+
+def _get_lit_model(name: str, strict: bool = False) -> Optional[nn.Module]:
     """Ленивая загрузка весов нейросетей, добавленных по результатам анализа 315 статей."""
     if name in LITERATURE_MODELS:
         return LITERATURE_MODELS[name]
@@ -47,21 +54,24 @@ def _get_lit_model(name: str) -> Optional[nn.Module]:
         from .models import SAR_NAFNet, SAR_RPN_ConvNeXt
 
     model: Optional[nn.Module] = None
+    expected_path = ""
     if name == "gr2r_gamma":
-        p = os.path.join(WEIGHTS_DIR, "sar_nafnet_gr2r.pth")
-        if os.path.exists(p):
+        expected_path = os.path.join(WEIGHTS_DIR, "sar_nafnet_gr2r.pth")
+        if os.path.exists(expected_path):
             m = SAR_NAFNet(in_channels=1, width=24).to(device)
-            m.load_state_dict(torch.load(p, map_location=device))
+            m.load_state_dict(torch.load(expected_path, map_location=device, weights_only=True))
             model = m.eval()
     elif name == "rpn_trigamma":
-        p = os.path.join(WEIGHTS_DIR, "sar_rpn_trigamma.pth")
-        if os.path.exists(p):
+        expected_path = os.path.join(WEIGHTS_DIR, "sar_rpn_trigamma.pth")
+        if os.path.exists(expected_path):
             m = SAR_RPN_ConvNeXt(in_channels=1, dim=64, depth=3).to(device)
-            m.load_state_dict(torch.load(p, map_location=device))
+            m.load_state_dict(torch.load(expected_path, map_location=device, weights_only=True))
             model = m.eval()
 
     if model is not None:
         LITERATURE_MODELS[name] = model
+    elif strict and expected_path:
+        raise FileNotFoundError(f"Веса модели '{name}' не найдены: {expected_path}")
     return model
 
 
@@ -117,8 +127,9 @@ def _apply_sd_nagao_1ch(
     dist_type: str = "hellinger",
     win: int = 5,
 ) -> np.ndarray:
-    img_f = np.maximum(np.asarray(img, dtype=np.float32), 1e-8)
-    looks = max(float(looks), 0.2)
+    looks = _validate_positive_looks(looks)
+    img_raw = np.asarray(img, dtype=np.float32)
+    img_f = np.maximum(np.where(np.isfinite(img_raw), img_raw, 1e-8), 1e-8)
     alpha_sig = float(np.clip(alpha_sig, 1e-3, 0.999))
     win = int(win)
     if win not in (5, 7):
@@ -148,8 +159,10 @@ def _apply_sd_nagao_1ch(
                 (lam1 * lam1 + lami * lami) / (2.0 * lam1 * lami) - 1.0
             )
         else:
-            # S_H = (8mn/(m+n)) * [1 - 2^L * (lam1 * lami)^(L/2) / (lam1 + lami)^L]
-            ratio_term = (2.0 ** looks) * ((lam1 * lami) ** (0.5 * looks)) / ((lam1 + lami) ** looks)
+            # Безопасная от переполнения float32 форма при больших looks (вместо 2^L / (lam1+lami)^L):
+            # [2 * sqrt(lam1 * lami) / (lam1 + lami)] in (0, 1] -> .pow(looks) никогда не даёт Inf/NaN.
+            geom_arith = (2.0 * torch.sqrt(lam1 * lami) / (lam1 + lami)).clamp(0.0, 1.0)
+            ratio_term = geom_arith.pow(looks)
             s_stat = ((8.0 * m_size * n_size) / (m_size + n_size)) * (1.0 - ratio_term)
 
         accepted = (s_stat <= crit_val).to(torch.float32)  # (8, H, W)
@@ -159,7 +172,7 @@ def _apply_sd_nagao_1ch(
         den = weight_c + weight_i.sum(dim=0, keepdim=True)
         out = (num / torch.clamp(den, min=1e-8)).squeeze(0).squeeze(0).cpu().numpy()
 
-    return np.maximum(out, 1e-8).astype(np.float32)
+    return np.maximum(out.reshape(img_f.shape), 1e-8).astype(np.float32)
 
 
 @register_filter(
@@ -496,9 +509,12 @@ def _apply_cf_nls_yj_1ch(
     radius: int = 8,
     k_sim: int = 16,
 ) -> np.ndarray:
-    img_f = np.maximum(np.asarray(img, dtype=np.float32), 1e-8)
+    looks = _validate_positive_looks(looks)
+    img_raw = np.asarray(img, dtype=np.float32)
+    img_f = np.maximum(np.where(np.isfinite(img_raw), img_raw, 1e-8), 1e-8)
     h_img, w_img = img_f.shape
-    looks = max(float(looks), 0.5)
+    if min(h_img, w_img) < 3:
+        return img_f.copy()
     n_iter = max(1, int(n_iter))
     p = max(3, min(int(patch_size), min(h_img, w_img)))
     if p % 2 == 0 and p > 3:
@@ -526,9 +542,10 @@ def _apply_cf_nls_yj_1ch(
 
     with torch.inference_mode():
         y_lin = torch.from_numpy(img_f).to(device)
-        mean_y = float(y_lin.mean().item())
-        z_log = torch.log(y_lin)
-        # Центрирование перед YJ удерживает z вокруг нуля, снижая искажения больших отрицательных значений
+        mean_y = max(float(y_lin.mean().item()), 1e-8)
+        # Масштабно-эквивариантная нормировка на mean_y до log/exp исключает клиппинг exp(8) на больших масштабах
+        y_norm = torch.clamp(y_lin / mean_y, min=1e-8)
+        z_log = torch.log(y_norm)
         z_shift = float(z_log.median().item())
         y_tr = _yeo_johnson_fwd(z_log - z_shift, lam_yj)
 
@@ -600,33 +617,25 @@ def _apply_cf_nls_yj_1ch(
                 Y = y_tr[rr, cc].view(e_idx - s_idx, k_eff, p * p).transpose(1, 2)        # (B, d, K)
                 X_cur = x_hat[rr, cc].view(e_idx - s_idx, k_eff, p * p).transpose(1, 2)    # (B, d, K)
 
-                # Попатчевая оценка остаточного шума sigma_hat_k (Eqs. 15-16)
+                # Попатчевая оценка остаточного шума sigma_hat_k (строго clamp(min=0), без .abs()!)
                 resid_mse = torch.mean((Y - X_cur) ** 2, dim=1)  # (B, K)
-                sigma_tilde = torch.sqrt(torch.clamp((sigma0_sq - resid_mse).abs(), min=0.0))
+                sigma_tilde = torch.sqrt(torch.clamp(sigma0_sq - resid_mse, min=0.0))
                 sigma_k = torch.clamp(c_mp * sigma_tilde, min=sigma_min)  # (B, K)
 
                 y_bar = Y.mean(dim=2, keepdim=True)  # (B, d, 1)
                 Y_c = Y - y_bar                      # (B, d, K)
 
-                # SVD через K x K матрицу Грама G = Y_c^T Y_c (K << d=p^2)
                 gram = torch.bmm(Y_c.transpose(1, 2), Y_c)  # (B, K, K)
                 evals, evecs = torch.linalg.eigh(gram)
                 evals = torch.clamp(evals, min=0.0)
                 S_vals = torch.sqrt(evals)  # (B, K), возрастает
 
-                # ВНИМАНИЕ (критический баг исправлен 2026-12-09):
-                # 1) Край Марченко-Пастура центрированной матрицы (d x K) лежит на sigma*(sqrt(d)+sqrt(K))
-                #    = sigma*sqrt(K)*(1 + sqrt(d/K)). Прежний жёсткий множитель 1.5 при d=49, K=16
-                #    (где 1+sqrt(gamma)=2.75) пропускал весь шумовой спектр Марченко-Пастура.
-                # 2) Взвешенный Lasso-порог должен быть согласован с масштабом элементов B_coef = S_i * V^T
-                #    (~ S_i / sqrt(K)), т.е. пропорционален (sigma_k^2 * (sqrt(d)+sqrt(K))) / S_i;
-                #    без размерного множителя sqrt(d) порог 0.11 практически не сжимал шумовые моды (ENL 7.12).
                 s_ref = torch.maximum(sigma_tilde[:, 0:1], torch.full_like(sigma_tilde[:, 0:1], sigma_min))
                 rank_mask = S_vals > (mp_aspect_factor * s_ref * math.sqrt(float(k_eff)))
                 inv_S = torch.where(S_vals > 1e-6, 1.0 / (S_vals + 1e-12), torch.zeros_like(S_vals))
 
                 Vt = evecs.transpose(1, 2)                              # (B, K, K)
-                B_coef = S_vals.unsqueeze(2) * Vt                       # (B, K, K): i-я мода, k-й патч
+                B_coef = S_vals.unsqueeze(2) * Vt                       # (B, K, K)
                 thresh = ((sigma_k.unsqueeze(1) ** 2) * (math.sqrt(d_dim) + math.sqrt(float(k_eff)))) * inv_S.unsqueeze(2)
                 alpha_hat = torch.sign(B_coef) * torch.clamp(B_coef.abs() - thresh, min=0.0)
                 alpha_hat = alpha_hat * rank_mask.unsqueeze(2).to(alpha_hat.dtype)
@@ -634,8 +643,6 @@ def _apply_cf_nls_yj_1ch(
                 D_basis = torch.bmm(Y_c, evecs) * inv_S.unsqueeze(1)    # (B, d, K)
                 Y_rec = torch.bmm(D_basis, alpha_hat) + y_bar           # (B, d, K)
 
-                # Агрегация с весами 1 / sigma_k только по опорным патчам (или всем в группе)
-                # Во избежание квадратичной дорогой рассеянной записи агрегируем опорные и ближайшие столбцы
                 w_patches = (1.0 / torch.clamp(sigma_k, min=1e-6)).unsqueeze(1).expand(-1, p * p, -1)  # (B, d, K)
                 rr_b, cc_b = torch.broadcast_tensors(rr, cc)
                 rr_flat = rr_b.reshape(-1)
@@ -648,9 +655,9 @@ def _apply_cf_nls_yj_1ch(
             x_hat = torch.where(weight > 1e-8, accum / torch.clamp(weight, min=1e-8), x_hat)
 
         z_rec = _yeo_johnson_inv(x_hat, lam_yj) + z_shift
-        x_lin = torch.exp(torch.clamp(z_rec, min=-14.0, max=8.0))
-        x_mean = max(float(x_lin.mean().item()), 1e-8)
-        out = (x_lin * (mean_y / x_mean)).cpu().numpy()
+        x_norm = torch.exp(torch.clamp(z_rec, min=-14.0, max=8.0))
+        x_mean = max(float(x_norm.mean().item()), 1e-8)
+        out = (x_norm * (mean_y / x_mean)).cpu().numpy()
 
     return np.maximum(out, 1e-8).astype(np.float32)
 
@@ -697,10 +704,12 @@ def _run_scale_equivariant_dl_tiled(
 ) -> np.ndarray:
     """Масштабно-эквивариантный тайловый инференс (деление на среднее без min/p99.5 отсечения)."""
     if model is None:
-        return img.copy()
+        raise RuntimeError("Нейросетевая модель не загружена (weights missing).")
 
-    source = np.maximum(np.asarray(img, dtype=np.float32), 1e-8)
+    img_raw = np.asarray(img, dtype=np.float32)
+    source = np.maximum(np.where(np.isfinite(img_raw), img_raw, 1e-8), 1e-8)
     height, width = source.shape
+    looks = _validate_positive_looks(looks)
     patch_size = max(16, min(int(patch_size), 2048))
     overlap = max(0, min(int(overlap), patch_size - 1))
     mc_samples = max(1, int(mc_samples))
@@ -710,7 +719,8 @@ def _run_scale_equivariant_dl_tiled(
     if tile_count > int(max_tiles):
         raise ValueError(f"Сетка содержит {tile_count} тайлов > {max_tiles}")
 
-    scale = max(float(np.mean(source)), 1e-6)
+    valid_src = source[source > 1e-5]
+    scale = max(float(np.mean(valid_src)) if valid_src.size > 0 else float(np.mean(source)), 1e-6)
     norm = source / scale
     pad_h, pad_w = max(0, patch_size - height), max(0, patch_size - width)
     pad_mode = "reflect" if min(height, width) > 1 else "edge"
@@ -743,8 +753,6 @@ def _run_scale_equivariant_dl_tiled(
             )[:, np.newaxis, :, :]
             tensor = torch.from_numpy(batch_np).to(target_device)
 
-            # Пропускаем повторное бета-расщепление на идеально постоянных тайлах (var < 1e-6),
-            # чтобы не вносить искусственный спекл в уже очищенный/однородный постоянный сигнал.
             tile_log_var = torch.var(torch.log(torch.clamp(tensor, min=1e-6)), dim=(-2, -1), keepdim=True)
             if alpha_split > 0.0 and mc_samples > 1 and bool(torch.any(tile_log_var > 1e-6)):
                 acc_mc = torch.zeros_like(tensor)
@@ -780,7 +788,7 @@ def _run_scale_equivariant_dl_tiled(
     default_kwargs={"patch_size": 256, "overlap": 32, "alpha_split": 0.25, "mc_samples": 4},
     is_gpu=True,
     description="Самообучаемая NAFNet без чистых эталонов (Beta-разбиение Гамма-спеклов y1/y2 при alpha=0.25 и Монте-Карло усреднение, arxiv:2412.04648).",
-    last_modified="2026-12-09",
+    last_modified="2026-12-20",
 )
 def filter_gr2r_gamma(
     vv: np.ndarray,
@@ -789,14 +797,15 @@ def filter_gr2r_gamma(
     overlap: int = 32,
     alpha_split: float = 0.25,
     mc_samples: int = 4,
+    looks: float = 4.4,
     **kwargs,
 ) -> Tuple[np.ndarray, np.ndarray]:
-    model = _get_lit_model("gr2r_gamma")
+    model = _get_lit_model("gr2r_gamma", strict=True)
     max_tiles = kwargs.get("max_tiles", 100000)
     batch_size = kwargs.get("batch_size", 16)
     return (
-        _run_scale_equivariant_dl_tiled(model, vv, patch_size=patch_size, overlap=overlap, alpha_split=alpha_split, mc_samples=mc_samples, max_tiles=max_tiles, batch_size=batch_size),
-        _run_scale_equivariant_dl_tiled(model, vh, patch_size=patch_size, overlap=overlap, alpha_split=alpha_split, mc_samples=mc_samples, max_tiles=max_tiles, batch_size=batch_size),
+        _run_scale_equivariant_dl_tiled(model, vv, patch_size=patch_size, overlap=overlap, alpha_split=alpha_split, mc_samples=mc_samples, looks=looks, max_tiles=max_tiles, batch_size=batch_size),
+        _run_scale_equivariant_dl_tiled(model, vh, patch_size=patch_size, overlap=overlap, alpha_split=alpha_split, mc_samples=mc_samples, looks=looks, max_tiles=max_tiles, batch_size=batch_size),
     )
 
 
@@ -807,7 +816,7 @@ def filter_gr2r_gamma(
     default_kwargs={"patch_size": 256, "overlap": 32},
     is_gpu=True,
     description="Физически самообучаемая изотропная ConvNeXt в лог-пространстве с целевым смещением и дисперсией тригаммы psi_1(L) (arxiv:2605.24716).",
-    last_modified="2026-12-09",
+    last_modified="2026-12-20",
 )
 def filter_rpn_trigamma(
     vv: np.ndarray,
@@ -816,7 +825,7 @@ def filter_rpn_trigamma(
     overlap: int = 32,
     **kwargs,
 ) -> Tuple[np.ndarray, np.ndarray]:
-    model = _get_lit_model("rpn_trigamma")
+    model = _get_lit_model("rpn_trigamma", strict=True)
     max_tiles = kwargs.get("max_tiles", 100000)
     batch_size = kwargs.get("batch_size", 16)
     return (
@@ -836,21 +845,28 @@ def _apply_rabasar_1ch(
     temporal_positions: Optional[list[int]] = None,
     temporal_count: int = 0,
     blend_super: float = 0.25,
+    looks: float = 4.4,
 ) -> np.ndarray:
-    """Формирует суперизображение s = mean_k(w_k) строго по валидным датам, очищает отношение tau = w_t / s.
+    """Формирует суперизображение s = mean_k(w_k) строго по валидным датам, очищает отношение tau = w_t / s."""
+    looks = _validate_positive_looks(looks)
+    img_raw = np.asarray(img, dtype=np.float32)
+    img_f = np.maximum(np.where(np.isfinite(img_raw), img_raw, 1e-8), 1e-8)
+    if temporal_stack is None or np.ndim(temporal_stack) < 3 or len(temporal_stack) <= 1 or int(temporal_count) == 1:
+        # При M == 1 (нет временного стека) выполняем честный односнимочный фоллбэк SD-Nagao
+        return _apply_sd_nagao_1ch(img_f, looks=looks, alpha_sig=0.20, dist_type="hellinger", win=5)
 
-    Исправления (2026-12-09):
-    1. Поддержка `temporal_positions` для честного выбора ближайших дат после temporal holdout
-       (иначе при удалении летнего среза индекс "autumn" казался ближе к "spring").
-    2. Исключение nodata-пикселей (<= 1e-5) из других дат при расчёте super_img (если целевой
-       кадр или другие кадры содержат заполненные орбитальные пустоты 1e-6, пустые области
-       не замещаются насильно чужими сезонами и не портят суперизображение).
-    """
-    img_f = np.maximum(np.asarray(img, dtype=np.float32), 1e-8)
-    if temporal_stack is None or np.ndim(temporal_stack) < 3 or len(temporal_stack) <= 1:
-        return img_f.copy()
-
-    stack = np.maximum(np.asarray(temporal_stack, dtype=np.float32), 1e-8)
+    stack_raw = np.asarray(temporal_stack, dtype=np.float32)
+    if stack_raw.shape[1:] != img_f.shape:
+        from PIL import Image
+        aligned = [
+            np.array(
+                Image.fromarray(fr).resize((img_f.shape[1], img_f.shape[0]), Image.Resampling.BILINEAR),
+                dtype=np.float32,
+            )
+            for fr in stack_raw
+        ]
+        stack_raw = np.stack(aligned, axis=0)
+    stack = np.maximum(np.where(np.isfinite(stack_raw), stack_raw, 1e-8), 1e-8)
     m_total = len(stack)
     t_idx = int(temporal_target_index) if temporal_target_index is not None else int(
         np.argmin([float(np.mean((frame.astype(np.float64) - img_f.astype(np.float64)) ** 2)) for frame in stack])
@@ -858,8 +874,6 @@ def _apply_rabasar_1ch(
     t_idx = max(0, min(t_idx, m_total - 1))
 
     t_count = int(temporal_count)
-    if t_count == 1:
-        return img_f.copy()
     positions = list(range(m_total)) if (temporal_positions is None or len(temporal_positions) != m_total) else list(temporal_positions)
     if 0 < t_count < m_total:
         t_pos = positions[t_idx]
@@ -870,8 +884,6 @@ def _apply_rabasar_1ch(
     else:
         stack_used = stack
 
-    # Строим super_img только по валидным отсчётам > 1e-5 (где целевой кадр тоже валиден;
-    # на nodata-участках самого целевого кадра сохраняем исходное значение без подмены).
     valid_stack = (stack_used > 1e-5).astype(np.float64)
     target_valid = (img_f > 1e-5)
     valid_cnt = np.sum(valid_stack, axis=0)
@@ -883,16 +895,16 @@ def _apply_rabasar_1ch(
 
     blend_super = float(np.clip(blend_super, 0.0, 1.0))
     if blend_super > 0.0:
-        super_smooth = _apply_sd_nagao_1ch(super_img, looks=4.4 * max(1.0, float(np.median(valid_cnt))), alpha_sig=0.20, dist_type="hellinger", win=5)
+        super_smooth = _apply_sd_nagao_1ch(super_img, looks=looks * max(1.0, float(np.median(valid_cnt))), alpha_sig=0.20, dist_type="hellinger", win=5)
         super_img = np.where(target_valid, (1.0 - blend_super) * super_img + blend_super * super_smooth, img_f)
 
     ratio_t = np.where(target_valid, np.clip(img_f / np.maximum(super_img, 1e-8), 1e-3, 1e3), 1.0).astype(np.float32)
 
     rpn_model = _get_lit_model("rpn_trigamma")
     if rpn_model is not None:
-        ratio_denoised = _run_scale_equivariant_dl_tiled(rpn_model, ratio_t, patch_size=256, overlap=32, alpha_split=0.0, mc_samples=1)
+        ratio_denoised = _run_scale_equivariant_dl_tiled(rpn_model, ratio_t, patch_size=256, overlap=32, alpha_split=0.0, mc_samples=1, looks=looks)
     else:
-        looks_ratio = 4.4 * len(stack_used) / max(len(stack_used) - 1, 1)
+        looks_ratio = looks * len(stack_used) / max(len(stack_used) - 1, 1)
         ratio_denoised = _apply_sd_nagao_1ch(ratio_t, looks=looks_ratio, alpha_sig=0.20, dist_type="hellinger", win=5)
 
     out = np.where(target_valid, super_img * np.maximum(ratio_denoised, 1e-4), img_f)
@@ -906,7 +918,7 @@ def _apply_rabasar_1ch(
     default_kwargs={"temporal_count": 0, "blend_super": 0.25},
     is_gpu=True,
     description="Мультивременной алгоритм RABASAR: супер-изображение s = mean(w_k), фильтрация отношения tau_t = w_t / s и реконструкция s * tau_hat (arxiv:2207.11111).",
-    last_modified="2026-12-09",
+    last_modified="2026-12-20",
 )
 def filter_rabasar_dl(
     vv: np.ndarray,
@@ -917,9 +929,10 @@ def filter_rabasar_dl(
     temporal_positions: Optional[list[int]] = None,
     temporal_count: int = 0,
     blend_super: float = 0.25,
+    looks: float = 4.4,
     **kwargs,
 ) -> Tuple[np.ndarray, np.ndarray]:
     return (
-        _apply_rabasar_1ch(vv, temporal_stack_vv, temporal_target_index=temporal_target_index, temporal_positions=temporal_positions, temporal_count=temporal_count, blend_super=blend_super),
-        _apply_rabasar_1ch(vh, temporal_stack_vh, temporal_target_index=temporal_target_index, temporal_positions=temporal_positions, temporal_count=temporal_count, blend_super=blend_super),
+        _apply_rabasar_1ch(vv, temporal_stack_vv, temporal_target_index=temporal_target_index, temporal_positions=temporal_positions, temporal_count=temporal_count, blend_super=blend_super, looks=looks),
+        _apply_rabasar_1ch(vh, temporal_stack_vh, temporal_target_index=temporal_target_index, temporal_positions=temporal_positions, temporal_count=temporal_count, blend_super=blend_super, looks=looks),
     )

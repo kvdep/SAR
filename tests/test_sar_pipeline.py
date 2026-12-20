@@ -53,7 +53,7 @@ class SarPipelineTests(unittest.TestCase):
             path = os.path.join(directory, "seasons.npz")
             np.savez(path, **seasons)
             sar_server._TEMPORAL_ARRAY_CACHE.pop("holdout_test", None)
-            names, stack_vv, stack_vh, target_index, ref2_vv, temporal_positions = sar_server.load_pipeline_temporal_stack(
+            names, stack_vv, stack_vh, target_index, ref2_vv, temporal_positions, ref2_vh = sar_server.load_pipeline_temporal_stack(
                 "holdout_test", SimpleNamespace(seasons_file=path), "spring",
                 seasons["spring_vv"], seasons["spring_vh"],
             )
@@ -63,6 +63,7 @@ class SarPipelineTests(unittest.TestCase):
                 self.assertEqual(temporal_positions, [0, 1, 3])
                 self.assertNotIn("summer", names)
                 np.testing.assert_array_equal(ref2_vv, seasons["summer_vv"])
+                np.testing.assert_array_equal(ref2_vh, seasons["summer_vh"])
                 np.testing.assert_array_equal(stack_vv[target_index], seasons["spring_vv"])
                 np.testing.assert_array_equal(stack_vh[target_index], seasons["spring_vh"])
             finally:

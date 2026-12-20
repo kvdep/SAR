@@ -32,8 +32,12 @@ ROOT_DIR = os.environ.get("SAR_ROOT_DIR", PROJECT_ROOT)
 
 # Каталог входных данных (.nc, .tif, data_cache, paper_results)
 DATA_DIR = os.environ.get("SAR_DATA_DIR", os.path.join(HTML_VIS_DIR, "данные"))
+ROOT_CACHE_DIR = os.path.join(PROJECT_ROOT, "data_cache")
 LOCAL_CACHE_DIR = os.path.join(HTML_VIS_DIR, "temp", "data_cache")
-DATA_CACHE_DIR = os.environ.get("SAR_DATA_CACHE", LOCAL_CACHE_DIR if os.path.exists(LOCAL_CACHE_DIR) else os.path.join(PROJECT_ROOT, "temp", "data_cache"))
+DATA_CACHE_DIR = os.environ.get(
+    "SAR_DATA_CACHE",
+    ROOT_CACHE_DIR if os.path.exists(ROOT_CACHE_DIR) else (LOCAL_CACHE_DIR if os.path.exists(LOCAL_CACHE_DIR) else os.path.join(PROJECT_ROOT, "temp", "data_cache")),
+)
 PAPER_DIR = os.environ.get("SAR_PAPER_DIR", os.path.join(DATA_DIR, "paper_results"))
 
 # Каталог обученных весов нейросетевых моделей
@@ -184,18 +188,18 @@ register_scene(
     scene_id="rome",
     title="2. Плотная городская застройка — Рим, Италия (Vitale et al. 2021)",
     desc="Полигон городской агломерации Рима из статьи Vitale et al. Включает излучину реки Тибр, плотную застройку исторического центра и Ватикана. Высокая плотность точечных отражателей и уголковых структур.",
-    center=[41.90, 12.45],
+    center=[41.90, 12.50],
     zoom=12,
-    bbox=[12.40, 41.85, 12.50, 41.95],
+    bbox=[12.45, 41.85, 12.55, 41.95],
 )
 
 register_scene(
     scene_id="serre_poncon",
     title="3. Горное водохранилище и Альпы — Сер-Понсон, Франция (Dalsasso et al. 2021)",
     desc="Полигон Альпийского водохранилища Сер-Понсон из статьи MERLIN (Dalsasso et al., IEEE TGRS 2021). Граница раздела вода-суша, крутые горные склоны и радиолокационные тени (SAR foreshortening/layover).",
-    center=[44.52, 6.32],
+    center=[44.55, 6.35],
     zoom=13,
-    bbox=[6.25, 44.47, 6.38, 44.57],
+    bbox=[6.30, 44.50, 6.40, 44.60],
 )
 
 register_scene(
@@ -254,12 +258,20 @@ def _read_raster_data(
 
     ext = os.path.splitext(file_path)[1].lower()
     if ext == ".npz":
-        npz = np.load(file_path)
-        vv = npz["vv"].astype(np.float32)
-        vh = npz["vh"].astype(np.float32)
-        bbox = list(npz["bbox"]) if "bbox" in npz else default_bbox
-        vv_gt = npz["vv_gt"] if ("vv_gt" in npz and npz["vv_gt"] is not None and getattr(npz["vv_gt"], "ndim", 0) > 0) else None
-        vh_gt = npz["vh_gt"] if ("vh_gt" in npz and npz["vh_gt"] is not None and getattr(npz["vh_gt"], "ndim", 0) > 0) else None
+        with np.load(file_path) as npz:
+            vv = npz["vv"].astype(np.float32)
+            vh = npz["vh"].astype(np.float32)
+            bbox = [float(x) for x in npz["bbox"]] if "bbox" in npz else list(default_bbox)
+            vv_gt = (
+                npz["vv_gt"].astype(np.float32)
+                if ("vv_gt" in npz and npz["vv_gt"] is not None and getattr(npz["vv_gt"], "ndim", 0) > 0)
+                else None
+            )
+            vh_gt = (
+                npz["vh_gt"].astype(np.float32)
+                if ("vh_gt" in npz and npz["vh_gt"] is not None and getattr(npz["vh_gt"], "ndim", 0) > 0)
+                else None
+            )
         return vv, vh, bbox, vv_gt, vh_gt
 
     import rasterio
@@ -268,25 +280,44 @@ def _read_raster_data(
         if sub and len(sub) >= 2:
             with rasterio.open(sub[0]) as s_vv:
                 vv = s_vv.read(1).astype(np.float32)
+                nodata_vv = s_vv.nodata
             with rasterio.open(sub[1]) as s_vh:
                 vh = s_vh.read(1).astype(np.float32)
+                nodata_vh = s_vh.nodata
         else:
             vv = src.read(1).astype(np.float32)
             vh = src.read(2).astype(np.float32) if src.count >= 2 else vv.copy()
+            nodata_vv = src.nodata
+            nodata_vh = src.nodata
 
         if src.bounds is not None and src.crs is not None:
             b = src.bounds
             bbox = [float(b.left), float(b.bottom), float(b.right), float(b.top)]
         else:
-            bbox = default_bbox
+            bbox = list(default_bbox)
 
-    vv = np.nan_to_num(vv, nan=1e-6, posinf=10.0, neginf=1e-6)
-    vh = np.nan_to_num(vh, nan=1e-6, posinf=10.0, neginf=1e-6)
+    # Маска валидных пикселей ДО преобразования дБ -> линейная мощность (чтобы NaN не превращался в 10^(0/10)=1.0)
+    bad_vv = ~np.isfinite(vv)
+    bad_vh = ~np.isfinite(vh)
+    if nodata_vv is not None and np.isfinite(nodata_vv):
+        bad_vv |= np.isclose(vv, float(nodata_vv), rtol=0.0, atol=1e-7)
+    if nodata_vh is not None and np.isfinite(nodata_vh):
+        bad_vh |= np.isclose(vh, float(nodata_vh), rtol=0.0, atol=1e-7)
 
-    # Физическая линеаризация при сохранении в логарифмической шкале дБ: I = 10^(dB / 10)
-    if float(np.mean(vv)) < 0.0 or (float(np.min(vv)) < -1.0 and float(np.max(vv)) < 15.0):
-        vv = np.maximum(10.0 ** (vv / 10.0), 1e-6).astype(np.float32)
-        vh = np.maximum(10.0 ** (vh / 10.0), 1e-6).astype(np.float32)
+    valid_vv = vv[~bad_vv]
+    is_db_scale = (
+        valid_vv.size > 0
+        and (float(np.mean(valid_vv)) < 0.0 or (float(np.min(valid_vv)) < -1.0 and float(np.max(valid_vv)) < 15.0))
+    )
+    if is_db_scale:
+        vv_lin = np.zeros_like(vv, dtype=np.float32)
+        vh_lin = np.zeros_like(vh, dtype=np.float32)
+        vv_lin[~bad_vv] = np.maximum(10.0 ** (vv[~bad_vv] / 10.0), 1e-6).astype(np.float32)
+        vh_lin[~bad_vh] = np.maximum(10.0 ** (vh[~bad_vh] / 10.0), 1e-6).astype(np.float32)
+        vv, vh = vv_lin, vh_lin
+    else:
+        vv = np.where(bad_vv | (vv <= 0.0), 0.0, vv).astype(np.float32)
+        vh = np.where(bad_vh | (vh <= 0.0), 0.0, vh).astype(np.float32)
 
     return vv, vh, bbox, None, None
 
@@ -296,23 +327,22 @@ def load_scene_rasters(
     temporal_key: str = "spring"
 ) -> Tuple[np.ndarray, np.ndarray, List[float], Optional[np.ndarray], Optional[np.ndarray]]:
     """Загружает двухполяризационные растры (VV, VH) для указанной сцены и временного среза.
-    
-    Поддерживает: .npz, .nc, .tif.
-    Возвращает: (vv, vh, bbox, vv_gt, vh_gt)
-    """
-    vv_raw, vh_raw, bbox, vv_gt, vh_gt = _read_raster_data(scene_spec.file_path, scene_spec.bbox)
 
-    if temporal_key != "spring" and os.path.exists(scene_spec.seasons_file):
-        s_data = np.load(scene_spec.seasons_file)
-        k_vv = f"{temporal_key}_vv"
-        k_vh = f"{temporal_key}_vh"
-        if k_vv in s_data and k_vh in s_data:
-            s_vv = s_data[k_vv].astype(np.float32)
-            s_vh = s_data[k_vh].astype(np.float32)
-            if s_vv.shape != vv_raw.shape:
-                s_vv = np.array(Image.fromarray(s_vv).resize((vv_raw.shape[1], vv_raw.shape[0]), Image.Resampling.BILINEAR))
-                s_vh = np.array(Image.fromarray(s_vh).resize((vv_raw.shape[1], vv_raw.shape[0]), Image.Resampling.BILINEAR))
-            return s_vv, s_vh, bbox, (vv_gt if temporal_key == "spring" else None), (vh_gt if temporal_key == "spring" else None)
+    Если доступен единоорбитный файл seasons_<scene>.npz и он содержит запрошенный
+    temporal_key (включая 'spring'), данные читаются строго из него — это гарантирует
+    единую форму, единую орбиту и отсутствие рассинхрона между raw и temporal-стеком.
+    """
+    if os.path.exists(scene_spec.seasons_file):
+        with np.load(scene_spec.seasons_file) as s_data:
+            k_vv = f"{temporal_key}_vv"
+            k_vh = f"{temporal_key}_vh"
+            if k_vv in s_data and k_vh in s_data:
+                s_vv = s_data[k_vv].astype(np.float32)
+                s_vh = s_data[k_vh].astype(np.float32)
+                s_bbox = [float(x) for x in s_data["bbox"]] if "bbox" in s_data else list(scene_spec.bbox)
+                return s_vv, s_vh, s_bbox, None, None
+
+    vv_raw, vh_raw, bbox, vv_gt, vh_gt = _read_raster_data(scene_spec.file_path, scene_spec.bbox)
 
     if temporal_key in scene_spec.custom_dates:
         date_info = scene_spec.custom_dates[temporal_key]
@@ -334,10 +364,10 @@ def get_available_temporal_keys(scene_spec: SceneSpec) -> List[str]:
 
     keys = ["spring"]
     if os.path.exists(scene_spec.seasons_file):
-        s_data = np.load(scene_spec.seasons_file)
-        for s in ["summer", "autumn", "winter"]:
-            if f"{s}_vv" in s_data:
-                keys.append(s)
+        with np.load(scene_spec.seasons_file) as s_data:
+            for s in ["summer", "autumn", "winter"]:
+                if f"{s}_vv" in s_data:
+                    keys.append(s)
     for k in scene_spec.custom_dates.keys():
         if k not in keys:
             keys.append(k)

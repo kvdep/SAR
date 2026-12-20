@@ -13,18 +13,19 @@ from __future__ import annotations
 import os
 import sys
 import math
+from typing import Optional, Tuple
+import cv2
 import numpy as np
 import scipy.ndimage as ndimage
 import torch
 import torch.nn as nn
-import torch.nn.functional as F
 
 try:
-    from .config import WEIGHTS_DIR, VRAM_FRACTION, ROOT_DIR
-    from .filter_registry import register_filter, FilterRegistry
+    from .config import WEIGHTS_DIR, ROOT_DIR
+    from .filter_registry import register_filter
 except ImportError:
     from config import WEIGHTS_DIR, ROOT_DIR
-    from filter_registry import register_filter, FilterRegistry
+    from filter_registry import register_filter
 
 # Подключение модулей обучения нейросетей
 if ROOT_DIR not in sys.path:
@@ -40,6 +41,13 @@ device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 LOADED_MODELS: dict[str, nn.Module] = {}
 
 
+def _validate_looks(looks: float) -> float:
+    val = float(looks)
+    if not math.isfinite(val) or val <= 0.0:
+        raise ValueError(f"looks должен быть конечным числом > 0, получено: {looks!r}")
+    return val
+
+
 def get_model(model_name: str) -> Optional[nn.Module]:
     """Ленивая загрузка весов обученных нейросетевых моделей из папки весов."""
     global LOADED_MODELS
@@ -48,17 +56,17 @@ def get_model(model_name: str) -> Optional[nn.Module]:
 
     try:
         from models import (
-            SAR_ResNet, SAR_MERLIN_CNN, SAR_Restormer,
+            SAR_ResNet, SAR_MERLIN_CNN,
             MERLIN_AttnUNet_CBAM, MERLIN_ResUNet_Deep, MERLIN_UNet_Base,
             SAR_MERLIN_BlindSpot_Legacy, SAR_YOLO26, MERLIN_Scale_Study,
-            SAR_Restormer_V2
+            SAR_Restormer_V2,
         )
     except ImportError:
-        from train_sar_models import (
-            SAR_ResNet, SAR_MERLIN_CNN, SAR_Restormer,
+        from .models import (
+            SAR_ResNet, SAR_MERLIN_CNN,
             MERLIN_AttnUNet_CBAM, MERLIN_ResUNet_Deep, MERLIN_UNet_Base,
             SAR_MERLIN_BlindSpot_Legacy, SAR_YOLO26, MERLIN_Scale_Study,
-            SAR_Restormer_V2
+            SAR_Restormer_V2,
         )
 
     model = None
@@ -66,7 +74,7 @@ def get_model(model_name: str) -> Optional[nn.Module]:
         p = os.path.join(WEIGHTS_DIR, "sar_resnet_vitale.pth")
         if os.path.exists(p):
             m = SAR_ResNet(in_channels=1, num_features=64, num_layers=17).to(device)
-            m.load_state_dict(torch.load(p, map_location=device))
+            m.load_state_dict(torch.load(p, map_location=device, weights_only=True))
             model = m.eval()
 
     elif model_name == "mer_dense":
@@ -75,49 +83,49 @@ def get_model(model_name: str) -> Optional[nn.Module]:
             p = os.path.join(WEIGHTS_DIR, "merlin_densedilated_cnn.pth")
         if os.path.exists(p):
             m = SAR_MERLIN_CNN(in_channels=1, num_features=36).to(device)
-            m.load_state_dict(torch.load(p, map_location=device))
+            m.load_state_dict(torch.load(p, map_location=device, weights_only=True))
             model = m.eval()
 
     elif model_name == "mer_cbam":
         p = os.path.join(WEIGHTS_DIR, "merlin_attnunet_cbam.pth")
         if os.path.exists(p):
             m = MERLIN_AttnUNet_CBAM(in_channels=1, base_ch=32).to(device)
-            m.load_state_dict(torch.load(p, map_location=device))
+            m.load_state_dict(torch.load(p, map_location=device, weights_only=True))
             model = m.eval()
 
     elif model_name == "mer_res":
         p = os.path.join(WEIGHTS_DIR, "merlin_resunet_deep.pth")
         if os.path.exists(p):
             m = MERLIN_ResUNet_Deep(in_channels=1, base_ch=40).to(device)
-            m.load_state_dict(torch.load(p, map_location=device))
+            m.load_state_dict(torch.load(p, map_location=device, weights_only=True))
             model = m.eval()
 
     elif model_name == "mer_base":
         p = os.path.join(WEIGHTS_DIR, "merlin_unet_base.pth")
         if os.path.exists(p):
             m = MERLIN_UNet_Base(in_channels=1, base_ch=32).to(device)
-            m.load_state_dict(torch.load(p, map_location=device))
+            m.load_state_dict(torch.load(p, map_location=device, weights_only=True))
             model = m.eval()
 
     elif model_name == "mer_blind":
         p = os.path.join(WEIGHTS_DIR, "sar_merlin_blindspot.pth")
         if os.path.exists(p):
             m = SAR_MERLIN_BlindSpot_Legacy(in_channels=1, num_features=48).to(device)
-            m.load_state_dict(torch.load(p, map_location=device))
+            m.load_state_dict(torch.load(p, map_location=device, weights_only=True))
             model = m.eval()
 
     elif model_name == "mer_gammamle":
         p = os.path.join(WEIGHTS_DIR, "sar_merlin_gammamle.pth")
         if os.path.exists(p):
             m = MERLIN_Scale_Study(in_channels=1, num_features=36, depth=6).to(device)
-            m.load_state_dict(torch.load(p, map_location=device))
+            m.load_state_dict(torch.load(p, map_location=device, weights_only=True))
             model = m.eval()
 
     elif model_name == "mer_extremedeep":
         p = os.path.join(WEIGHTS_DIR, "sar_merlin_extremedeep.pth")
         if os.path.exists(p):
             m = MERLIN_Scale_Study(in_channels=1, num_features=48, depth=10).to(device)
-            m.load_state_dict(torch.load(p, map_location=device))
+            m.load_state_dict(torch.load(p, map_location=device, weights_only=True))
             model = m.eval()
 
     elif model_name == "restormer":
@@ -126,21 +134,21 @@ def get_model(model_name: str) -> Optional[nn.Module]:
             p = os.path.join(WEIGHTS_DIR, "sar_restormer.pth")
         if os.path.exists(p):
             m = SAR_Restormer_V2(in_channels=1, base_dim=32).to(device)
-            m.load_state_dict(torch.load(p, map_location=device))
+            m.load_state_dict(torch.load(p, map_location=device, weights_only=True))
             model = m.eval()
 
     elif model_name == "yolo26_s":
         p = os.path.join(WEIGHTS_DIR, "sar_yolo26_small.pth")
         if os.path.exists(p):
             m = SAR_YOLO26(width=32, num_blocks=3).to(device)
-            m.load_state_dict(torch.load(p, map_location=device))
+            m.load_state_dict(torch.load(p, map_location=device, weights_only=True))
             model = m.eval()
 
     elif model_name == "yolo26_n":
         p = os.path.join(WEIGHTS_DIR, "sar_yolo26_nano.pth")
         if os.path.exists(p):
             m = SAR_YOLO26(width=16, num_blocks=2).to(device)
-            m.load_state_dict(torch.load(p, map_location=device))
+            m.load_state_dict(torch.load(p, map_location=device, weights_only=True))
             model = m.eval()
 
     if model is not None:
@@ -355,25 +363,27 @@ def filter_enhanced_frost(vv: np.ndarray, vh: np.ndarray, window_size: int = 5, 
 
 
 def _bilateral_1ch(img: np.ndarray, d: int = 5, sigma_color: float = 0.15, sigma_space: float = 2.5) -> np.ndarray:
-    """Масштабно-эквивариантный двусторонний фильтр в лог-области без усечения p99.5.
+    """Масштабно-эквивариантный двусторонний фильтр в центрированной лог-области (в неперах).
 
-    Почему переведён в log-пространство без clip(p99.5):
-    - Ранее norm = clip((img - min) / (p99.5 - min), 0, 1) необратимо обрезал все яркие точечные цели
-      (> p99.5, например городские уголковые отражатели) и нарушал аддитивность спекла.
-    - В лог-шкале z = ln(I) диапазон [min(z), max(z)] сохраняет все точечные цели и инвариантен к масштабу c*I
-      (при c*I разность max(z) - min(z) не меняется -> идеальная ScaleErr = 0.0).
+    Почему не используем (z - min(z)) / (max(z) - min(z)):
+    - Один яркий уголковый отражатель или выброс раздувал (max - min) до 15+ непер и сжимал
+      эффективный порог sigma_color по всей сцене.
+    - Работа непосредственно в центрированных неперах (sigma_neper = sigma_color * 4.0)
+      инвариантна к масштабу c*I, устойчива к выбросам и сохраняет радиометрическое среднее.
     """
-    import cv2
-    img64 = np.maximum(np.asarray(img, dtype=np.float64), 1e-8)
+    img_raw = np.asarray(img, dtype=np.float64)
+    img64 = np.maximum(np.where(np.isfinite(img_raw), img_raw, 1e-8), 1e-8)
     z = np.log(img64)
-    z_min, z_max = float(np.min(z)), float(np.max(z))
-    span = z_max - z_min
-    if span < 1e-9:
+    z_mean = float(np.mean(z))
+    z_centered = (z - z_mean).astype(np.float32)
+    if float(np.var(z_centered)) < 1e-10:
         return img64.astype(np.float32)
-    norm = ((z - z_min) / span).astype(np.float32)
-    filtered_norm = cv2.bilateralFilter(norm, max(1, int(d)), float(sigma_color), float(sigma_space))
-    z_rec = filtered_norm.astype(np.float64) * span + z_min
-    return np.maximum(np.exp(np.clip(z_rec, -16.0, 12.0)), 1e-8).astype(np.float32)
+    sigma_neper = max(float(sigma_color) * 4.0, 1e-3)
+    filtered = cv2.bilateralFilter(z_centered, max(1, int(d)), sigma_neper, max(float(sigma_space), 1e-3))
+    out_pre = np.exp(np.clip(filtered.astype(np.float64) + z_mean, -16.0, 12.0))
+    # Компенсация смещения Йенсена (сохраняет радиометрическое среднее)
+    gain = float(np.mean(img64)) / max(float(np.mean(out_pre)), 1e-12)
+    return np.maximum(out_pre * gain, 1e-8).astype(np.float32)
 
 @register_filter(
     filter_id="bilateral",
@@ -387,8 +397,9 @@ def filter_bilateral(vv: np.ndarray, vh: np.ndarray, d: int = 5, sigma_color: fl
 
 
 def _gamma_map_1ch(img: np.ndarray, window_size: int = 5, looks: float = 4.4) -> np.ndarray:
-    img64 = np.maximum(np.asarray(img, dtype=np.float64), 1e-8)
-    L = float(looks)
+    L = _validate_looks(looks)
+    img_raw = np.asarray(img, dtype=np.float64)
+    img64 = np.maximum(np.where(np.isfinite(img_raw), img_raw, 1e-8), 1e-8)
     cu2 = 1.0 / max(L, 1e-4)
     cmax2 = 2.0 * cu2
     mean, var = _local_stats_64(img64, window_size)
@@ -419,26 +430,11 @@ def filter_gamma_map(vv: np.ndarray, vh: np.ndarray, window_size: int = 5, looks
 # -----------------------------------------------------------------------------
 
 class JointFTVSARP:
-    """Векторная (совместная) полная вариация для двухполяризационного SAR (VV + VH) в лог-области Фишера-Типпетта.
-
-    Какие 4 критических бага старой версии исправлены (2026-12-09):
-    1. Утечка канала VV -> VH: ранее существовал один общий двойственный вектор (p1, p2), который обновлялся
-       суммой градиентов ux + vx и возвращался в ОБОИХ каналах (при абсолютно постоянном VH=0.10 ступенька в VV
-       ломала VH на +-0.16). Теперь у VV (pu_x, pu_y) и VH (pv_x, pv_y) РАЗДЕЛЬНЫЕ двойственные поля, а связь
-       осуществляется только через совместную векторную норму sqrt(|grad u|^2 + |grad v|^2 + eps). Если один
-       канал постоянен (vx=vy=0), его двойственный поток остаётся тождественно нулевым.
-    2. Ложная линейная постановка и обнуление: решатель перенесён в лог-интенсивность Фишера-Типпетта с
-       точным проксимальным шагом Ньютона для L*(u + f*exp(-u)) и экспоненциальным восстановлением,
-       что гарантирует строгую положительность без RATIO_EXPLODE (Bias_r=+18.8 dB, Var(r)=749999).
-    3. Нарушение масштабной эквивариантности (ScaleErr=0.033): исходные каналы нормируются на собственное среднее
-       перед решателем и домножаются обратно на выходе (ScaleErr = 0.0000).
-    4. Циклический wrap-around через FFT/roll (WrapLeak=0.334): заменено на разности Неймана (нулевой поток на
-       границах кадра), без смешивания Шамболя и БПФ-делителей.
-    """
+    """Векторная (совместная) полная вариация для двухполяризационного SAR (VV + VH) в лог-области Фишера-Типпетта."""
     def __init__(self, alpha: float = 0.35, K: int = 25, looks: float = 4.4, device=device):
         self.alpha = max(1e-4, float(alpha))
         self.K = max(1, int(K))
-        self.looks = max(0.5, float(looks))
+        self.looks = _validate_looks(looks)
         self.device = device
 
     @staticmethod
@@ -453,7 +449,6 @@ class JointFTVSARP:
 
     @staticmethod
     def _div_neumann(px: torch.Tensor, py: torch.Tensor) -> torch.Tensor:
-        # Отрицательно-сопряжённый к _grad_neumann оператор (-grad^*): div(p)_i = p_i - p_{i-1} на гранях с 0 снаружи.
         div_x = torch.zeros_like(px)
         div_x[..., 0] = px[..., 0]
         if px.shape[-1] > 2:
@@ -477,7 +472,6 @@ class JointFTVSARP:
 
         log_fu = torch.log(u_pos / scale_u)
         log_fv = torch.log(v_pos / scale_v)
-        # При alpha=1.25 (старый масштаб для линейного 0..1) пересчитываем к лог-шкале Гамма(L):
         lam_tv = self.alpha
         lam_data = self.looks / lam_tv
 
@@ -490,12 +484,10 @@ class JointFTVSARP:
         pv_x = torch.zeros_like(v)
         pv_y = torch.zeros_like(v)
 
-        # Параметры прямого-двойственного алгоритма Шамболя-Покка (L_grad^2 <= 8 -> tau * sigma < 1/8)
         sigma_d = 0.25
         tau_p = 0.25
 
         for _ in range(self.K):
-            # 1) Раздельное обновление двойственных полей при совместной векторной проекции на единичный шар
             ux, uy = self._grad_neumann(u_bar)
             vx, vy = self._grad_neumann(v_bar)
             pu_x = pu_x + sigma_d * ux
@@ -507,7 +499,6 @@ class JointFTVSARP:
             pu_x, pu_y = pu_x / proj, pu_y / proj
             pv_x, pv_y = pv_x / proj, pv_y / proj
 
-            # 2) Прямой шаг Ньютона для Фишера-Типпетта: min_u lam_data*(u + f*exp(-u)) + 1/(2*tau)*(u - u_tilde)^2
             div_u = self._div_neumann(pu_x, pu_y)
             div_v = self._div_neumann(pv_x, pv_y)
             u_tilde = u + tau_p * div_u
@@ -540,14 +531,16 @@ class JointFTVSARP:
     is_gpu=True,
     description="Вариационная совместная минимизация полной вариации двух каналов VV+VH."
 )
-def filter_joint_ftv(vv: np.ndarray, vh: np.ndarray, alpha: float = 1.25, K: int = 25, **kwargs) -> Tuple[np.ndarray, np.ndarray]:
-    solver = JointFTVSARP(alpha=alpha, K=K, device=device)
+def filter_joint_ftv(vv: np.ndarray, vh: np.ndarray, alpha: float = 1.25, K: int = 25, looks: float = 4.4, **kwargs) -> Tuple[np.ndarray, np.ndarray]:
+    solver = JointFTVSARP(alpha=alpha, K=K, looks=looks, device=device)
+    vv_clean = np.maximum(np.where(np.isfinite(vv), vv, 1e-8), 1e-8).astype(np.float32)
+    vh_clean = np.maximum(np.where(np.isfinite(vh), vh, 1e-8), 1e-8).astype(np.float32)
     with torch.no_grad():
-        t_vv = torch.from_numpy(vv).float().unsqueeze(0).unsqueeze(0).to(device)
-        t_vh = torch.from_numpy(vh).float().unsqueeze(0).unsqueeze(0).to(device)
+        t_vv = torch.from_numpy(vv_clean).unsqueeze(0).unsqueeze(0).to(device)
+        t_vh = torch.from_numpy(vh_clean).unsqueeze(0).unsqueeze(0).to(device)
         o_vv, o_vh = solver.solve(t_vv, t_vh)
-        out_vv = o_vv.squeeze().cpu().numpy()
-        out_vh = o_vh.squeeze().cpu().numpy()
+        out_vv = o_vv.squeeze(0).squeeze(0).cpu().numpy()
+        out_vh = o_vh.squeeze(0).squeeze(0).cpu().numpy()
     return out_vv, out_vh
 
 
@@ -596,25 +589,23 @@ def _run_dl_tiled(
     if isinstance(max_tiles, bool) or int(max_tiles) != max_tiles or int(max_tiles) < 1:
         raise ValueError("max_tiles должен быть положительным целым числом")
     if model is None:
-        return img.copy()
+        raise RuntimeError("Нейросетевая модель не загружена (отсутствуют веса .pth).")
 
-    source = np.asarray(img, dtype=np.float32)
-    if source.ndim != 2 or min(source.shape) < 1:
+    source_raw = np.asarray(img, dtype=np.float32)
+    if source_raw.ndim != 2 or min(source_raw.shape) < 1:
         raise ValueError("img должен быть непустым двумерным массивом")
-    height, width = source.shape
+    height, width = source_raw.shape
     patch_size, overlap = int(patch_size), int(overlap)
-    tile_count = estimate_dl_tile_count(source.shape, patch_size, overlap)
+    tile_count = estimate_dl_tile_count(source_raw.shape, patch_size, overlap)
     if tile_count > int(max_tiles):
         raise ValueError(
             f"Сетка содержит {tile_count} тайлов, лимит max_tiles={int(max_tiles)}; "
             "увеличьте patch_size, уменьшите overlap или задайте больший max_tiles."
         )
 
-    # Отказ от усечения p99.5: линейная нормировка на среднее (norm = source / scale) сохраняет
-    # весь динамический диапазон городских точечных целей (> p99.5) и делает инференс строго
-    # масштабно-эквивариантным для всех моделей без искажения ярких отражателей.
-    source_pos = np.maximum(source, 1e-8)
-    scale = max(float(np.mean(source_pos)), 1e-6)
+    source_pos = np.maximum(np.where(np.isfinite(source_raw), source_raw, 1e-8), 1e-8)
+    valid_src = source_pos[source_pos > 1e-5]
+    scale = max(float(np.mean(valid_src)) if valid_src.size > 0 else float(np.mean(source_pos)), 1e-6)
     norm = source_pos / scale
     pad_h, pad_w = max(0, patch_size - height), max(0, patch_size - width)
     pad_mode = "reflect" if min(height, width) > 1 else "edge"
@@ -830,14 +821,17 @@ def run_rpca_ialm(D: np.ndarray, max_iter: int = 12, tol: float = 1e-5) -> Tuple
     """Разложение матрицы радиолокационного изображения на низкоранговую и разреженную составляющие:
     D = L (низкоранговый стационарный сигнал) + S (разреженная нестационарная компонента).
     """
+    D = np.nan_to_num(np.asarray(D, dtype=np.float64), nan=0.0, posinf=0.0, neginf=0.0)
     max_iter = max(1, int(max_iter))
     tol = float(tol)
     m, n = D.shape
     lam = 1.0 / math.sqrt(max(m, n))
 
-    norm_two = np.linalg.norm(D, 2)
-    norm_inf = np.max(np.abs(D)) / lam
+    norm_two = float(np.linalg.norm(D, 2))
+    norm_inf = float(np.max(np.abs(D))) / lam if D.size else 0.0
     dual_norm = max(norm_two, norm_inf)
+    if dual_norm < 1e-12:
+        return np.zeros_like(D, dtype=np.float32), np.zeros_like(D, dtype=np.float32)
     Y = D / max(dual_norm, 1e-8)
 
     mu = 1.25 / max(norm_two, 1e-8)
@@ -845,7 +839,7 @@ def run_rpca_ialm(D: np.ndarray, max_iter: int = 12, tol: float = 1e-5) -> Tuple
 
     L = np.zeros_like(D)
     S = np.zeros_like(D)
-    d_norm = np.linalg.norm(D, 'fro')
+    d_norm = float(np.linalg.norm(D, 'fro'))
 
     for _ in range(max_iter):
         temp_T = D - L + (1.0 / mu) * Y
@@ -860,7 +854,7 @@ def run_rpca_ialm(D: np.ndarray, max_iter: int = 12, tol: float = 1e-5) -> Tuple
         Y = Y + mu * Z
         mu = mu * rho
 
-        if (np.linalg.norm(Z, 'fro') / max(d_norm, 1e-8)) < tol:
+        if (float(np.linalg.norm(Z, 'fro')) / max(d_norm, 1e-8)) < tol:
             break
 
     return L.astype(np.float32), S.astype(np.float32)
@@ -874,16 +868,16 @@ def run_rpca_ialm(D: np.ndarray, max_iter: int = 12, tol: float = 1e-5) -> Tuple
     description="Низкоранговая стационарная матричная компонента L алгоритма IALM в лог-интенсивности (мультипликативная модель)."
 )
 def filter_rpca_lowrank(vv: np.ndarray, vh: np.ndarray, max_iter: int = 12, tol: float = 1e-5, **kwargs) -> Tuple[np.ndarray, np.ndarray]:
-    """Разложение D = L + S в лог-пространстве ln(I) - mean(ln I) гарантирует положительность
-    и нулевую ошибку на константе / масштабировании (ранее аддитивное L давало отрицания и Var(r)=3206).
-    """
+    """Разложение D = L + S в лог-пространстве ln(I) - mean(ln I) с компенсацией смещения Йенсена."""
     def _rpca_log_lowrank_1ch(ch: np.ndarray) -> np.ndarray:
-        pos = np.maximum(np.asarray(ch, dtype=np.float64), 1e-8)
+        ch_raw = np.asarray(ch, dtype=np.float64)
+        pos = np.maximum(np.where(np.isfinite(ch_raw), ch_raw, 1e-8), 1e-8)
         z = np.log(pos)
         z_mean = float(np.mean(z))
         l_centered, _ = run_rpca_ialm((z - z_mean).astype(np.float32), max_iter=max_iter, tol=tol)
         rec = np.exp(np.clip(l_centered.astype(np.float64) + z_mean, -16.0, 12.0))
-        return np.maximum(rec, 1e-8).astype(np.float32)
+        gain = float(np.mean(pos)) / max(float(np.mean(rec)), 1e-12)
+        return np.maximum(rec * gain, 1e-8).astype(np.float32)
 
     return _rpca_log_lowrank_1ch(vv), _rpca_log_lowrank_1ch(vh)
 
@@ -951,8 +945,8 @@ def filter_cascade_triplet(vv: np.ndarray, vh: np.ndarray, alpha: float = 1.25, 
 # 9. ПОДКЛЮЧЕНИЕ НОВЫХ ПРЕДЛОЖЕННЫХ АЛГОРИТМОВ (2026-11-09) И ИЗ КОРПУСА 315 СТАТЕЙ
 # -----------------------------------------------------------------------------
 try:
-    from . import filters_proposed
-    from . import filters_literature_315
+    from . import filters_proposed  # noqa: F401
+    from . import filters_literature_315  # noqa: F401
 except ImportError:
-    import filters_proposed
-    import filters_literature_315
+    import filters_proposed  # noqa: F401
+    import filters_literature_315  # noqa: F401

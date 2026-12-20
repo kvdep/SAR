@@ -1,30 +1,34 @@
-import json, sys, os
+import json, os, re, sys
 sys.stdout.reconfigure(encoding='utf-8')
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-HTML_PATH = os.path.abspath(os.path.join(SCRIPT_DIR, "..", "html", "index.html"))
+HTML_DIR = os.path.abspath(os.path.join(SCRIPT_DIR, "..", "html"))
+HTML_PATH = os.path.join(HTML_DIR, "index.html")
 
 if not os.path.exists(HTML_PATH):
     raise FileNotFoundError(f"Файл визуализации не найден: {HTML_PATH}")
 
-DATA_JS_PATH = os.path.abspath(os.path.join(SCRIPT_DIR, "..", "html", "data.js"))
+DATA_JS_PATH = os.path.join(HTML_DIR, "data.js")
+if not os.path.exists(DATA_JS_PATH):
+    raise FileNotFoundError(f"Файл данных не найден: {DATA_JS_PATH}")
 
-if os.path.exists(DATA_JS_PATH):
-    with open(DATA_JS_PATH, "r", encoding="utf-8") as f:
-        text = f.read()
-    prefix = "window.DATA = "
-    start = text.find(prefix) + len(prefix)
-    end = text.find(";\nwindow.FILTER_METADATA", start)
-    if end == -1:
-        end = text.find(";\n", start)
-    data = json.loads(text[start:end])
-else:
-    with open(HTML_PATH, "r", encoding="utf-8") as f:
-        text = f.read()
-    prefix = "const DATA = "
-    start = text.find(prefix) + len(prefix)
+with open(DATA_JS_PATH, "r", encoding="utf-8") as f:
+    text = f.read()
+prefix = "window.DATA = "
+start = text.find(prefix) + len(prefix)
+end = text.find(";\nwindow.FILTER_METADATA", start)
+if end == -1:
     end = text.find(";\n", start)
-    data = json.loads(text[start:end])
+data = json.loads(text[start:end])
+
+for part_idx in range(2, 12):
+    part_path = os.path.join(HTML_DIR, f"data_part{part_idx}.js")
+    if not os.path.exists(part_path):
+        continue
+    with open(part_path, "r", encoding="utf-8") as pf:
+        ptxt = pf.read()
+    for m in re.finditer(r"Object\.assign\(window\.DATA,\s*(\{[\s\S]*?\})\);", ptxt):
+        data.update(json.loads(m.group(1)))
 
 # Auto-bind pipelines if in seasons
 for k in data:

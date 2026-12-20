@@ -45,6 +45,8 @@ def parse_data_js(data_js_path: str) -> Dict[str, Any]:
         (os.path.basename(data_js_path), "window.DATA = "),
         ("data_part2.js", "Object.assign(window.DATA, "),
         ("data_part3.js", "Object.assign(window.DATA, "),
+        ("data_part4.js", "Object.assign(window.DATA, "),
+        ("data_part5.js", "Object.assign(window.DATA, "),
     ):
         fpath = os.path.join(out_dir, fname)
         if not os.path.isfile(fpath):
