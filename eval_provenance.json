@@ -1,0 +1,10 @@
+{
+  "schema_version": "2026-12-20-single-orbit-v2",
+  "git_commit": "f351fa9",
+  "timestamp": "2026-12-21T00:17:46",
+  "n_scenes": 8,
+  "n_filters": 49,
+  "n_runs": 3,
+  "single_orbit": true,
+  "rho_s_mode": "empirical_per_scene"
+}

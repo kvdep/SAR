@@ -1,0 +1,5 @@
+﻿season,n_frames_2yr,n_clean_pairs,psi1_est_vv,psi1_est_vh,L_eff_vv,L_eff_vh,rho1_speckle_vv,rho1_speckle_vh,scene_std_vv_db,scene_std_vh_db,vh_below_m20db_pct,vh_below_m22db_pct
+winter_snow,17,13,0.1208,0.12,8.77,8.83,0.7744,0.769,2.21,2.54,10.44,2.83
+spring_bare,7,5,0.1306,0.1349,8.15,7.9,0.788,0.7898,2.41,2.75,5.95,1.53
+summer_veg,24,21,0.1211,0.1195,8.75,8.86,0.7713,0.7681,2.39,2.29,3.0,0.61
+autumn_bare,11,8,0.1254,0.1241,8.46,8.55,0.7816,0.7766,2.24,2.3,3.17,0.57
