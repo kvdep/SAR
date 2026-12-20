@@ -24,7 +24,7 @@ def get_methodology_rows():
             "Вердикт Судьи 1",
             "Приоритет проверок: NAN_OUTPUT -> RATIO_EXPLODE -> BIAS_FAIL -> IDENTITY_DEGEN -> UNDER_SMOOTH -> OVER_SMOOTH -> PASS",
             "Агрегация по 8 полигонам через aggregate_judge1_summary: если один статус строго лидирует по частоте, выводится он; при равенстве частот выводится MIXED. В сортировке порядок тиров: PASS (0) < MIXED (1) < прочие (2) < RATIO_EXPLODE/NAN_OUTPUT (3). Непрерывный показатель — Судья 1: Скор [0..1].",
-            "1) Маскируются невалидные пиксели входа (<= 1e-5 или не-числа) через build_valid_sar_mask.\n2) Если доля NaN/Inf/<=0 на выходе фильтра > 5% -> NAN_OUTPUT (скор 0.0).\n3) Вычисляется остаток r = I_raw / I_filt на валидной маске.\n4) Если Var(r) > 100 или mean(r) > 5 или Var(ln r) > 5 * psi1(L_est) -> RATIO_EXPLODE.\n5) Если |Bias(r)| > 0.50 дБ -> BIAS_FAIL.\n6) Если Var(ln r) < 0.10 * psi1(L_est) -> IDENTITY_DEGEN.\n7) Если d_rho < -0.15 -> UNDER_SMOOTH; если d_rho > +0.10 -> OVER_SMOOTH.\n8) Иначе -> PASS.",
+            "1) Маскируются невалидные пиксели входа (<= 1e-5 или не-числа) через build_valid_sar_mask.\n2) Если доля NaN/Inf/<=0 на выходе фильтра > 5% -> NAN_OUTPUT (скор 0.0).\n3) Вычисляется остаток r = I_raw / I_filt на валидной маске.\n4) Если Var(r) > 100 или mean(r) > 5 или Var(ln r) > 5 * psi1(L_est) -> RATIO_EXPLODE.\n5) Если |Bias(r)| > 0.50 дБ -> BIAS_FAIL.\n6) Если Var(ln r) < 0.10 * psi1(L_est) -> IDENTITY_DEGEN.\n7) Если d_rho < -0.15 -> UNDER_SMOOTH; если d_rho > +0.10 или Var(ln r) > 2.0 * psi1(L_est) -> OVER_SMOOTH.\n8) Иначе -> PASS.",
         ],
         [
             "Судья 1: Скор [0..1]",
@@ -54,7 +54,7 @@ def get_methodology_rows():
             "Судья 1: Var(ln r)",
             "Var(ln(I_raw / I_filt))",
             "Среднее арифметическое Var(ln r) по 8 полигонам (сравнивается с psi_1(L_est)).",
-            "На валидной маске вычисляется выборочная дисперсия ln(I_raw / I_filt). Допустимый коридор Судьи 1: [0.10, 5.0] * psi_1(L_est).",
+            "На валидной маске вычисляется выборочная дисперсия ln(I_raw / I_filt). Допустимый коридор Судьи 1 для PASS: [0.10, 2.0] * psi_1(L_est); при (2.0, 5.0] * psi_1(L_est) -> OVER_SMOOTH; при > 5.0 * psi_1(L_est) -> RATIO_EXPLODE.",
         ],
         [
             "Судья 1: Цель psi1(L)",

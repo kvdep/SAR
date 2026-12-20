@@ -49,19 +49,25 @@ class SAR_ResNet(nn.Module):
 
         for m in self.modules():
             if isinstance(m, nn.Conv2d):
-                nn.init.kaiming_normal_(m.weight, mode="fan_out", nonlinearity="relu")
+                nn.init.kaiming_normal_(m.weight, mode="fan_in", nonlinearity="relu")
                 if m.bias is not None:
                     nn.init.zeros_(m.bias)
             elif isinstance(m, nn.BatchNorm2d):
                 nn.init.ones_(m.weight)
                 nn.init.zeros_(m.bias)
+        # Финальная свёртка (64 -> 1) инициализируется близко к 0, чтобы на эпохе 0
+        # не упираться в clamp(-3.5, 3.5) с нулевым градиентом.
+        nn.init.normal_(layers[-1].weight, mean=0.0, std=0.01)
+        if layers[-1].bias is not None:
+            nn.init.zeros_(layers[-1].bias)
 
     def forward(self, y: torch.Tensor) -> torch.Tensor:
         y_pos = torch.clamp(y, min=1e-6)
         log_y = torch.log(y_pos)
         log_mean = log_y.mean(dim=(-2, -1), keepdim=True)
+        z = torch.clamp(log_y - log_mean, min=-5.0, max=5.0)
         gate = _zero_var_residual_gate(log_y)
-        log_residual = torch.clamp(self.net(log_y - log_mean), min=-4.0, max=4.0) * gate
+        log_residual = torch.clamp(self.net(z), min=-3.5, max=3.5) * gate
         return torch.clamp(y_pos * torch.exp(-log_residual), min=1e-6)
 
 
@@ -410,13 +416,17 @@ class SAR_MERLIN_BlindSpot_Legacy(nn.Module):
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         x_pos = torch.clamp(x, min=1e-6)
-        gate = _zero_var_residual_gate(torch.log(x_pos))
-        e1 = self.enc1(x_pos)
+        log_x = torch.log(x_pos)
+        log_mean = log_x.mean(dim=(-2, -1), keepdim=True)
+        z = torch.clamp(log_x - log_mean, min=-5.0, max=5.0)
+        gate = _zero_var_residual_gate(log_x)
+        e1 = self.enc1(z)
         e2 = self.enc2(e1)
         d1 = self.dec1(e2)
         if d1.shape[2:] != e1.shape[2:]:
             d1 = F.interpolate(d1, size=e1.shape[2:], mode="bilinear", align_corners=False)
-        out_raw = self.fuse(torch.cat([d1, e1], dim=1))
+        rel_pos = torch.clamp(self.fuse(torch.cat([d1, e1], dim=1)), min=1e-3, max=40.0)
+        out_raw = torch.exp(log_mean) * rel_pos
         out = x_pos * (1.0 - gate) + out_raw * gate
         return torch.clamp(out, min=1e-6)
 

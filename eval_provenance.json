@@ -1,7 +1,7 @@
 {
   "schema_version": "2026-12-20-single-orbit-v2",
-  "git_commit": "f351fa9",
-  "timestamp": "2026-12-21T00:17:46",
+  "git_commit": "b21e8e2",
+  "timestamp": "2026-12-21T02:01:15",
   "n_scenes": 8,
   "n_filters": 49,
   "n_runs": 3,

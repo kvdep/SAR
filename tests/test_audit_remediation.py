@@ -321,6 +321,83 @@ class AuditRemediationTests(unittest.TestCase):
         self.assertEqual(google_sheets_sync._number_format_for_header("judge1_pass_rate"), ("PERCENT", "0.0%"))
         self.assertEqual(google_sheets_sync._number_format_for_header("VH: Судья 2 RMSE (%)"), ("NUMBER", "0.00"))
 
+    # ------------------------------------------------------------------
+    # 6. Регрессии анти-мыла: OVER_SMOOTH по Var(ln r), физика спекла Гудмана, DL-архитектуры
+    # ------------------------------------------------------------------
+    def test_over_smooth_detected_by_var_ln_r_even_when_d_rho_small(self) -> None:
+        from filter_registry import _classify_judge1_status
+
+        psi1 = 0.2537  # psi1(4.4)
+        # Даже при d_rho = +0.05 (<= +0.10), дисперсия остатка > 2.0 * psi1 должна давать OVER_SMOOTH
+        status_over = _classify_judge1_status(
+            invalid_out_frac=0.0,
+            ratio_var=0.35,
+            mean_r=1.01,
+            j1_var_ln_r=2.30 * psi1,
+            psi1_target=psi1,
+            j1_bias_db=0.02,
+            j1_d_rho=0.05,
+        )
+        self.assertEqual(status_over, "OVER_SMOOTH")
+
+        # Внутри допуска [0.10, 2.0] * psi1 и малом d_rho -> PASS
+        status_pass = _classify_judge1_status(
+            invalid_out_frac=0.0,
+            ratio_var=0.24,
+            mean_r=1.01,
+            j1_var_ln_r=1.15 * psi1,
+            psi1_target=psi1,
+            j1_bias_db=0.02,
+            j1_d_rho=0.03,
+        )
+        self.assertEqual(status_pass, "PASS")
+
+    def test_goodman_complex_speckle_marginals_and_spatial_correlation(self) -> None:
+        import math
+        from train_all_model_weights import generate_correlated_s1_speckle
+
+        rng = np.random.default_rng(12345)
+        u = generate_correlated_s1_speckle((256, 256), looks=4.4, rng=rng, sigma_psf=0.95)
+        mean_u = float(np.mean(u))
+        enl_u = (mean_u ** 2) / max(float(np.var(u)), 1e-12)
+        self.assertAlmostEqual(mean_u, 1.0, delta=0.05)
+        self.assertGreater(enl_u, 3.6, f"Goodman speckle ENL collapsed: {enl_u:.2f}")
+        self.assertLess(enl_u, 5.4, f"Goodman speckle ENL inflated: {enl_u:.2f}")
+
+        # Лаг-1 автокорреляция интенсивности должна быть близка к exp(-1/(2*sigma^2)) ~ 0.575
+        u0 = u[:, :-1].astype(np.float64) - mean_u
+        u1 = u[:, 1:].astype(np.float64) - mean_u
+        rho_emp = float(np.mean(u0 * u1) / max(float(np.var(u)), 1e-12))
+        rho_theory = math.exp(-1.0 / (2.0 * 0.95 * 0.95))
+        self.assertAlmostEqual(rho_emp, rho_theory, delta=0.10)
+
+    def test_resnet_and_blindspot_scale_equivariance_and_init_stability(self) -> None:
+        from models import SAR_MERLIN_BlindSpot_Legacy, SAR_ResNet
+
+        torch.manual_seed(7)
+        x = torch.rand((1, 1, 32, 32), dtype=torch.float32) * 0.4 + 0.05
+        x_scaled = x * 17.5
+
+        for cls in (SAR_ResNet, SAR_MERLIN_BlindSpot_Legacy):
+            m = cls().eval()
+            with torch.inference_mode():
+                y1 = m(x)
+                y2 = m(x_scaled)
+                y_const = m(torch.ones((1, 1, 32, 32), dtype=torch.float32) * 0.37)
+            self.assertTrue(torch.all(torch.isfinite(y1)))
+            rel_eq_err = float(torch.max(torch.abs(y2 / 17.5 - y1) / torch.clamp(y1, min=1e-5)).item())
+            self.assertLess(rel_eq_err, 1e-4, f"{cls.__name__} broke scale equivariance: {rel_eq_err}")
+            const_err = float(torch.max(torch.abs(y_const - 0.37)).item())
+            self.assertLess(const_err, 1e-4, f"{cls.__name__} shifted constant input: {const_err}")
+
+        # Проверка, что на эпохе 0 SAR_ResNet не насыщает clamp(-3.5, 3.5)
+        rn = SAR_ResNet().eval()
+        with torch.inference_mode():
+            log_x = torch.log(x)
+            z = torch.clamp(log_x - log_x.mean(dim=(-2, -1), keepdim=True), -5.0, 5.0)
+            raw_res = rn.net(z)
+        self.assertLess(float(raw_res.abs().max().item()), 1.0, "SAR_ResNet init output saturated clamp!")
+
 
 if __name__ == "__main__":
     unittest.main()

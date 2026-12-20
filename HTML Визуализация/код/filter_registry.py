@@ -567,7 +567,7 @@ def _classify_judge1_status(
         return "IDENTITY_DEGEN"
     if j1_d_rho < -0.15:
         return "UNDER_SMOOTH"
-    if j1_d_rho > +0.10:
+    if j1_d_rho > +0.10 or j1_var_ln_r > 2.0 * max(psi1_target, 1e-6):
         return "OVER_SMOOTH"
     return "PASS"
 
@@ -896,7 +896,8 @@ def array_to_webp_base64(
     max_dim: Optional[int] = None
 ) -> str:
     """Кодирует двумерный массив в base64 строку формата WebP с заданным качеством."""
-    norm = np.clip((arr - vmin) / max(vmax - vmin, 1e-6), 0.0, 1.0)
+    safe_arr = np.nan_to_num(arr, nan=vmin, posinf=vmax, neginf=vmin)
+    norm = np.clip((safe_arr - vmin) / max(vmax - vmin, 1e-6), 0.0, 1.0)
     if cmap_name == "gray":
         u8 = (norm * 255.0).astype(np.uint8)
         img = Image.fromarray(u8, mode="L")
