@@ -778,13 +778,13 @@ def filter_merlin_extremedeep(vv: np.ndarray, vh: np.ndarray, **kwargs) -> Tuple
     filter_id="restormer",
     name="20. SAR-Restormer V2 (Transformer)",
     category="dl",
-    default_kwargs={"patch_size": 48, "overlap": 12},
+    default_kwargs={"patch_size": 128, "overlap": 24},
     is_gpu=True,
     description="Восстанавливающий трансформер SAR с вниманием через каналы (Perera et al.)."
 )
 def filter_restormer(vv: np.ndarray, vh: np.ndarray, **kwargs) -> Tuple[np.ndarray, np.ndarray]:
     m = get_model("restormer")
-    return _execute_dl_filter(m, vv, vh, default_patch=48, default_overlap=12, **kwargs)
+    return _execute_dl_filter(m, vv, vh, default_patch=128, default_overlap=24, **kwargs)
 
 
 @register_filter(

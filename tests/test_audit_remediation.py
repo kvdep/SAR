@@ -398,6 +398,25 @@ class AuditRemediationTests(unittest.TestCase):
             raw_res = rn.net(z)
         self.assertLess(float(raw_res.abs().max().item()), 1.0, "SAR_ResNet init output saturated clamp!")
 
+    def test_external_real_s1_loo_independence_and_geo_isolation(self) -> None:
+        from download_external_train_s1 import _assert_zero_geographic_overlap
+        from train_all_model_weights import _build_glr_loo_target
+
+        # 1. Гарантия географической изоляции (>200 км от всех 8 тестовых сцен)
+        _assert_zero_geographic_overlap()
+
+        # 2. Строгая независимость LOO-цели от спекла целевого кадра target_idx
+        rng = np.random.default_rng(2026)
+        stack_a = rng.gamma(5.0, 0.1 / 5.0, (8, 32, 32)).astype(np.float32)
+        stack_b = stack_a.copy()
+        stack_b[0] = rng.gamma(5.0, 0.1 / 5.0, (32, 32)).astype(np.float32)
+        clean_a, _ = _build_glr_loo_target(stack_a, target_idx=0, looks=5.0)
+        clean_b, _ = _build_glr_loo_target(stack_b, target_idx=0, looks=5.0)
+        self.assertTrue(
+            np.allclose(clean_a, clean_b, atol=1e-7),
+            "LOO clean target leaked information from target_idx!",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

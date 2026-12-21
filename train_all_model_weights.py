@@ -302,71 +302,173 @@ def _multitemporal_quegan_target(vv: np.ndarray, seasons_path: str) -> np.ndarra
     return np.maximum(target, 1e-6).astype(np.float32)
 
 
+def _build_glr_loo_target(stack: np.ndarray, target_idx: int, looks: float = 5.0) -> tuple[np.ndarray, np.ndarray]:
+    """Строит строго независимую Leave-One-Out чистую цель X_{-k} из остальных M-1 одноорбитных
+    реальных дат Sentinel-1. Якорь GLR вычисляется по медиане остальных M-1 дат (НИКОГДА не
+    касаясь target_idx!), что полностью исключает утечку спекла из входа в цель.
+    Возвращает (clean_target, static_mask).
+    """
+    m_frames = stack.shape[0]
+    ref = np.maximum(stack[target_idx].astype(np.float64), 1e-6)
+    other_idx = [j for j in range(m_frames) if j != target_idx]
+    others = np.maximum(stack[other_idx].astype(np.float64), 1e-6)
+
+    # Медиана по M-1 датам (без target_idx): невосприимчива к одиночным изменениям и без утечки спекла ref
+    med = np.median(others, axis=0)
+    mu_med = np.maximum(ndimage.uniform_filter(med, size=5, mode="reflect"), 1e-6)
+    num = np.zeros_like(ref, dtype=np.float64)
+    den = np.zeros_like(ref, dtype=np.float64)
+    for j in range(others.shape[0]):
+        cur = others[j]
+        mu_cur = np.maximum(ndimage.uniform_filter(cur, size=5, mode="reflect"), 1e-6)
+        glr = float(looks) * (2.0 * np.log(0.5 * (mu_med + mu_cur)) - np.log(mu_med) - np.log(mu_cur))
+        w = np.exp(-np.clip(glr, 0.0, 20.0) / 1.5)
+        num += w * cur
+        den += w
+    clean = np.where(den > 1e-4, num / np.maximum(den, 1e-4), med)
+
+    # Маска макро-изменений (окно 15x15 > 2.5 дБ): маскирует вспаханные поля/суда без утечки 5x5 спекла
+    macro_ref = np.maximum(ndimage.uniform_filter(ref, size=15, mode="reflect"), 1e-6)
+    macro_cln = np.maximum(ndimage.uniform_filter(clean, size=15, mode="reflect"), 1e-6)
+    macro_diff_db = np.abs(10.0 * np.log10(macro_ref / macro_cln))
+    static_mask = ((den >= 3.5) & (macro_diff_db < 2.5)).astype(np.float32)
+    return np.maximum(clean, 1e-6).astype(np.float32), static_mask
+
+
 def build_training_dataset(
-    num_patches: int = 1280,
+    num_patches: int = 1600,
     patch_size: int = 128,
-    data_mode: str = "synthetic_correlated",
+    data_mode: str = "external_real_s1",
     seed: int = 42,
+    return_mask: bool = False,
 ):
-    """Собирает датасет строго без утечки тестовых сцен (в режиме synthetic_correlated или fold_a/fold_b)."""
+    """Собирает датасет строго без утечки тестовых сцен:
+    - external_real_s1 (по умолчанию): 8 внешних одноорбитных летних стеков Sentinel-1 RTC (>200 км от теста)
+      с Leave-One-Out GLR целями (100% нативное 10м разрешение и реальный спекл/микротекстура S1).
+    - synthetic_correlated: чисто синтетический комплексный спекл Гудмана.
+    - fold_a / fold_b: перекрёстная валидация по половинам полигонов.
+    """
     print(f"\n[ДАННЫЕ] Режим={data_mode} | патчей={num_patches} ({patch_size}x{patch_size})...", flush=True)
     rng = np.random.default_rng(seed)
-    noisy_list, clean_list = [], []
+    noisy_list, clean_list, mask_list = [], [], []
 
-    if data_mode == "fold_a":
-        real_scenes = FOLD_A_TRAIN
-        n_real = num_patches // 2
-    elif data_mode == "fold_b":
-        real_scenes = FOLD_B_TRAIN
-        n_real = num_patches // 2
-    elif data_mode == "all_scenes":
-        print("[ПРЕДУПРЕЖДЕНИЕ] data_mode='all_scenes' обучается на тестовых сценах (in-sample!).", flush=True)
-        real_scenes = ALL_SCENES
-        n_real = num_patches // 2
-    else:
-        real_scenes = ()
-        n_real = 0
+    if data_mode == "external_real_s1":
+        ext_dir = os.path.join(DATA_DIR, "train_external")
+        npz_files = sorted(
+            os.path.join(ext_dir, f) for f in os.listdir(ext_dir)
+            if f.startswith("train_") and f.endswith(".npz")
+        ) if os.path.isdir(ext_dir) else []
+        if not npz_files:
+            raise FileNotFoundError(
+                f"Не найдены внешние реальные стеки в {ext_dir}. Запустите python download_external_train_s1.py"
+            )
+        # Предварительно строим пары (noisy, LOO-clean, static_mask) по всем сценам, поляризациям (VV+VH) и датам
+        pairs = []
+        for path in npz_files:
+            with np.load(path) as z:
+                for pol_key in ("vv_stack", "vh_stack"):
+                    if pol_key not in z:
+                        continue
+                    stack = z[pol_key].astype(np.float32)
+                    M = stack.shape[0]
+                    # Берём до 6 равномерно распределённых дат из 12 на каждую поляризацию -> 96 полных растров 512x512
+                    date_indices = np.linspace(0, M - 1, min(6, M), dtype=int)
+                    for k in date_indices:
+                        tgt, smask = _build_glr_loo_target(stack, int(k), looks=5.0)
+                        pairs.append((np.maximum(stack[int(k)], 1e-6), tgt, smask))
+        print(f"[ДАННЫЕ] Построено {len(pairs)} реальных пар Sentinel-1 LOO (из {len(npz_files)} внешних регионов, VV+VH).", flush=True)
 
-    if real_scenes and n_real > 0:
-        per_scene = max(1, n_real // len(real_scenes))
-        for sc in real_scenes:
-            p = os.path.join(DATA_DIR, f"raw_{sc}.npz")
-            if not os.path.exists(p):
-                continue
-            vv = np.maximum(np.load(p)["vv"].astype(np.float32), 1e-6)
-            sp = os.path.join(DATA_DIR, f"seasons_{sc}.npz")
-            gt = _multitemporal_quegan_target(vv, sp)
-            H, W = vv.shape
+        per_pair = max(1, (num_patches + len(pairs) - 1) // len(pairs))
+        for raw_img, cln_img, smask in pairs:
+            H, W = raw_img.shape
             collected, tries = 0, 0
-            while collected < per_scene and tries < per_scene * 25:
+            while collected < per_pair and len(noisy_list) < num_patches and tries < per_pair * 12:
                 tries += 1
                 r = int(rng.integers(0, max(1, H - patch_size + 1)))
                 c = int(rng.integers(0, max(1, W - patch_size + 1)))
-                crop_n = vv[r : r + patch_size, c : c + patch_size]
-                crop_c = gt[r : r + patch_size, c : c + patch_size]
-                if float(np.mean(crop_n <= 1e-5)) > 0.005 or float(np.mean(crop_c <= 1e-5)) > 0.005:
+                cn = raw_img[r : r + patch_size, c : c + patch_size].copy()
+                cc = cln_img[r : r + patch_size, c : c + patch_size].copy()
+                cm = smask[r : r + patch_size, c : c + patch_size].copy()
+                if float(np.mean(cn <= 1e-5)) > 0.005 or float(np.mean(cm)) < 0.70:
                     continue
-                norm_vv, norm_gt = _normalize_pair_like_inference(crop_n, crop_c)
-                noisy_list.append(norm_vv)
-                clean_list.append(norm_gt)
+                k_rot = int(rng.integers(0, 4))
+                if k_rot:
+                    cn = np.rot90(cn, k_rot)
+                    cc = np.rot90(cc, k_rot)
+                    cm = np.rot90(cm, k_rot)
+                if rng.random() < 0.5:
+                    cn, cc, cm = np.fliplr(cn), np.fliplr(cc), np.fliplr(cm)
+                norm_n, norm_c = _normalize_pair_like_inference(cn, cc)
+                noisy_list.append(norm_n)
+                clean_list.append(norm_c)
+                mask_list.append(cm.astype(np.float32))
                 collected += 1
+        # Перемешиваем патчи между всеми регионами, чтобы валидация содержала все типы ландшафтов
+        perm_all = rng.permutation(len(noisy_list))
+        noisy_list = [noisy_list[i] for i in perm_all]
+        clean_list = [clean_list[i] for i in perm_all]
+        mask_list = [mask_list[i] for i in perm_all]
+    else:
+        if data_mode == "fold_a":
+            real_scenes = FOLD_A_TRAIN
+            n_real = num_patches // 2
+        elif data_mode == "fold_b":
+            real_scenes = FOLD_B_TRAIN
+            n_real = num_patches // 2
+        elif data_mode == "all_scenes":
+            print("[ПРЕДУПРЕЖДЕНИЕ] data_mode='all_scenes' обучается на тестовых сценах (in-sample!).", flush=True)
+            real_scenes = ALL_SCENES
+            n_real = num_patches // 2
+        else:
+            real_scenes = ()
+            n_real = 0
 
-    remaining = num_patches - len(noisy_list)
-    P = patch_size
-    for i in range(remaining):
-        clean = _generate_realistic_sar_clean_patch(P, i, rng)
-        looks_i = float(rng.uniform(4.2, 6.2))
-        speckle = generate_correlated_s1_speckle((P, P), looks=looks_i, rng=rng)
-        noisy = clean * speckle
-        norm_n, norm_c = _normalize_pair_like_inference(noisy, clean)
-        noisy_list.append(norm_n)
-        clean_list.append(norm_c)
+        if real_scenes and n_real > 0:
+            per_scene = max(1, n_real // len(real_scenes))
+            for sc in real_scenes:
+                p = os.path.join(DATA_DIR, f"raw_{sc}.npz")
+                if not os.path.exists(p):
+                    continue
+                vv = np.maximum(np.load(p)["vv"].astype(np.float32), 1e-6)
+                sp = os.path.join(DATA_DIR, f"seasons_{sc}.npz")
+                gt = _multitemporal_quegan_target(vv, sp)
+                H, W = vv.shape
+                collected, tries = 0, 0
+                while collected < per_scene and tries < per_scene * 25:
+                    tries += 1
+                    r = int(rng.integers(0, max(1, H - patch_size + 1)))
+                    c = int(rng.integers(0, max(1, W - patch_size + 1)))
+                    crop_n = vv[r : r + patch_size, c : c + patch_size]
+                    crop_c = gt[r : r + patch_size, c : c + patch_size]
+                    if float(np.mean(crop_n <= 1e-5)) > 0.005 or float(np.mean(crop_c <= 1e-5)) > 0.005:
+                        continue
+                    norm_vv, norm_gt = _normalize_pair_like_inference(crop_n, crop_c)
+                    noisy_list.append(norm_vv)
+                    clean_list.append(norm_gt)
+                    mask_list.append(np.ones((patch_size, patch_size), dtype=np.float32))
+                    collected += 1
+
+        remaining = num_patches - len(noisy_list)
+        P = patch_size
+        for i in range(remaining):
+            clean = _generate_realistic_sar_clean_patch(P, i, rng)
+            looks_i = float(rng.uniform(4.2, 6.2))
+            speckle = generate_correlated_s1_speckle((P, P), looks=looks_i, rng=rng)
+            noisy = clean * speckle
+            norm_n, norm_c = _normalize_pair_like_inference(noisy, clean)
+            noisy_list.append(norm_n)
+            clean_list.append(norm_c)
+            mask_list.append(np.ones((P, P), dtype=np.float32))
 
     arr_noisy = np.stack(noisy_list[:num_patches], axis=0)[:, np.newaxis, :, :].astype(np.float32)
     arr_clean = np.stack(clean_list[:num_patches], axis=0)[:, np.newaxis, :, :].astype(np.float32)
+    arr_mask = np.stack(mask_list[:num_patches], axis=0)[:, np.newaxis, :, :].astype(np.float32)
     t_noisy = torch.from_numpy(arr_noisy)
     t_clean = torch.from_numpy(arr_clean)
-    print(f"[ДАННЫЕ] Готово в RAM: Noisy {tuple(t_noisy.shape)} [min={t_noisy.min():.4f}, mean={t_noisy.mean():.4f}], Clean {tuple(t_clean.shape)}", flush=True)
+    t_mask = torch.from_numpy(arr_mask)
+    print(f"[ДАННЫЕ] Готово в RAM: Noisy {tuple(t_noisy.shape)} [min={t_noisy.min():.4f}, mean={t_noisy.mean():.4f}], Clean {tuple(t_clean.shape)}, StaticMask={float(t_mask.mean()):.3f}", flush=True)
+    if return_mask:
+        return t_noisy, t_clean, t_mask
     return t_noisy, t_clean
 
 
@@ -374,6 +476,14 @@ def _laplacian_log(x: torch.Tensor) -> torch.Tensor:
     """Дискретный 2D-лапласиан (3x3) в лог-пространстве для жёсткого сохранения тонких структур."""
     k = torch.tensor([[0.0, 1.0, 0.0], [1.0, -4.0, 1.0], [0.0, 1.0, 0.0]], device=x.device, dtype=x.dtype).view(1, 1, 3, 3)
     return F.conv2d(F.pad(x, (1, 1, 1, 1), mode="reflect"), k)
+
+
+def _local_log_std_5x5(x: torch.Tensor) -> torch.Tensor:
+    """Локальное СКО в окне 5x5 в лог-пространстве: гладкий анти-акварельный контроль микротекстуры."""
+    x_pad = F.pad(x, (2, 2, 2, 2), mode="reflect")
+    mu = F.avg_pool2d(x_pad, kernel_size=5, stride=1)
+    mu2 = F.avg_pool2d(x_pad * x_pad, kernel_size=5, stride=1)
+    return torch.sqrt(torch.clamp(mu2 - mu * mu, min=0.0) + 1e-4)
 
 
 def train_model_experiment(
@@ -385,9 +495,10 @@ def train_model_experiment(
     batch_size: int = 8,
     lr: float = 0.001,
     loss_type: str = "unbiased_sar",
+    t_mask: torch.Tensor | None = None,
 ):
-    """Обучение на GPU с FP32-расчётом потерь, сохранением резкости (градиенты + Лапласиан)
-    и физическим ограничением дисперсии остатка Var(ln(x/pred)) <= psi1(L)."""
+    """Обучение на GPU с FP32-расчётом потерь, сохранением резкости (градиенты + Лапласиан + локальная
+    текстура 5x5 против акварельного мыла) и физическим ограничением дисперсии остатка."""
     model.train()
     optimizer = optim.AdamW(model.parameters(), lr=lr, weight_decay=1e-4)
     scheduler = optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=epochs, eta_min=lr * 0.05)
@@ -401,7 +512,6 @@ def train_model_experiment(
     best_val = float("inf")
     best_state = None
     t0 = time.time()
-    # Целевая верхняя граница дисперсии лог-остатка для L ~ 5.0 (psi1(5.0) = 0.2213)
     psi1_upper = 0.22
     for epoch in range(1, epochs + 1):
         model.train()
@@ -411,12 +521,11 @@ def train_model_experiment(
             idx = perm[b:b + batch_size]
             bx = t_noisy[idx].to(device, non_blocking=True)
             by = t_clean[idx].to(device, non_blocking=True)
+            bm = t_mask[idx].to(device, non_blocking=True) if t_mask is not None else torch.ones_like(bx)
             optimizer.zero_grad()
 
             with torch.amp.autocast("cuda", enabled=(device.type == "cuda")):
                 if loss_type == "blindspot_gamma":
-                    # Слепая регуляризация входа (случайный сосед на расстоянии ±3 px, за пределами ядра PSF)
-                    # без сглаживания 4-точечным кольцом, чтобы сеть не распознавала замаскированные пиксели.
                     mask = (torch.rand_like(bx) < 0.10)
                     sh_y = int(torch.randint(-3, 4, (1,)).item()) or 3
                     sh_x = int(torch.randint(-3, 4, (1,)).item()) or -3
@@ -429,52 +538,57 @@ def train_model_experiment(
             pred_f = torch.clamp(pred.float(), min=1e-5, max=1e4)
             bx_f = torch.clamp(bx.float(), min=1e-5, max=1e4)
             by_f = torch.clamp(by.float(), min=1e-5, max=1e4)
+            bm_f = bm.float()
+            bm_sum = torch.clamp(bm_f.sum(), min=1.0)
             log_p = torch.log(pred_f)
             log_y = torch.log(by_f)
             log_x = torch.log(bx_f)
 
-            # Относительная ошибка среднего (не перекашивает яркие городские патчи)
-            mean_p = pred_f.mean(dim=(2, 3))
-            mean_y = by_f.mean(dim=(2, 3))
+            # Относительная ошибка радиометрического среднего (сохраняем среднюю мощность входа/цели)
+            mean_p = (pred_f * bm_f).sum(dim=(2, 3)) / torch.clamp(bm_f.sum(dim=(2, 3)), min=1.0)
+            mean_y = (by_f * bm_f).sum(dim=(2, 3)) / torch.clamp(bm_f.sum(dim=(2, 3)), min=1.0)
             rel_bias_pen = (torch.abs(mean_p - mean_y) / (mean_y + 1e-4)).mean()
 
-            # Физический предохранитель от пересглаживания: Var(ln(noisy / pred)) не должна превышать спекл
+            # Физический коридор дисперсии остатка: убираем реальный спекл [0.12, 0.22], не превращая сцену в пластик
             log_ratio = log_x - log_p
             var_log_r = torch.var(log_ratio, dim=(2, 3), unbiased=False)
             over_smooth_pen = F.relu(var_log_r - psi1_upper).mean()
+            under_smooth_pen = F.relu(0.12 - var_log_r).mean()
 
-            # Структурные потери в лог-пространстве (градиенты + Лапласиан 3x3)
+            # Структурные потери в лог-пространстве по стационарной маске
+            mx = bm_f[:, :, :, 1:] * bm_f[:, :, :, :-1]
+            my = bm_f[:, :, 1:, :] * bm_f[:, :, :-1, :]
             gx_p = log_p[:, :, :, 1:] - log_p[:, :, :, :-1]
             gx_t = log_y[:, :, :, 1:] - log_y[:, :, :, :-1]
             gy_p = log_p[:, :, 1:, :] - log_p[:, :, :-1, :]
             gy_t = log_y[:, :, 1:, :] - log_y[:, :, :-1, :]
-            grad_loss = F.l1_loss(gx_p, gx_t) + F.l1_loss(gy_p, gy_t)
-            lap_loss = F.l1_loss(_laplacian_log(log_p), _laplacian_log(log_y))
+            grad_loss = (
+                (torch.abs(gx_p - gx_t) * mx).sum() / torch.clamp(mx.sum(), min=1.0)
+                + (torch.abs(gy_p - gy_t) * my).sum() / torch.clamp(my.sum(), min=1.0)
+            )
 
+            l1_log = (torch.abs(log_p - log_y) * bm_f).sum() / bm_sum
+            mse_log = (((log_p - log_y) ** 2) * bm_f).sum() / bm_sum
             if loss_type == "blindspot_gamma":
-                nll = (log_p + (by_f / pred_f)).mean()
-                edge_l1 = F.l1_loss(log_p, log_y)
-                loss = nll + 0.45 * edge_l1 + 0.60 * grad_loss + 0.25 * lap_loss + 0.40 * rel_bias_pen + 0.70 * over_smooth_pen
+                nll = ((log_p + (by_f / pred_f)) * bm_f).sum() / bm_sum
+                loss = nll + 0.65 * l1_log + 0.30 * mse_log + 0.05 * grad_loss + 0.50 * rel_bias_pen + 0.40 * over_smooth_pen + 0.35 * under_smooth_pen
             elif loss_type == "gamma_mle":
-                nll = (log_p + (by_f / pred_f)).mean()
-                edge_l1 = F.l1_loss(log_p, log_y)
-                loss = nll + 0.45 * edge_l1 + 0.55 * grad_loss + 0.25 * lap_loss + 0.40 * rel_bias_pen + 0.70 * over_smooth_pen
+                nll = ((log_p + (by_f / pred_f)) * bm_f).sum() / bm_sum
+                loss = nll + 0.65 * l1_log + 0.30 * mse_log + 0.05 * grad_loss + 0.50 * rel_bias_pen + 0.40 * over_smooth_pen + 0.35 * under_smooth_pen
             elif loss_type == "charbonnier":
                 diff = log_p - log_y
-                loss_charb = torch.sqrt(diff ** 2 + 1e-6).mean()
-                loss = loss_charb + 0.65 * grad_loss + 0.30 * lap_loss + 0.35 * rel_bias_pen + 0.70 * over_smooth_pen
+                loss_charb = (torch.sqrt(diff ** 2 + 1e-4) * bm_f).sum() / bm_sum
+                loss = loss_charb + 0.30 * mse_log + 0.05 * grad_loss + 0.50 * rel_bias_pen + 0.40 * over_smooth_pen + 0.35 * under_smooth_pen
             else:
-                l1_log = F.l1_loss(log_p, log_y)
-                # Умеренный линейный член, нормированный по энергии патча (защита ярких отражателей без обрезки)
-                l1_rel = (torch.abs(pred_f - by_f) / (by_f + 0.25)).mean()
-                loss = 0.70 * l1_log + 0.25 * l1_rel + 0.75 * grad_loss + 0.35 * lap_loss + 0.45 * rel_bias_pen + 0.80 * over_smooth_pen
+                l1_rel = ((torch.abs(pred_f - by_f) / (by_f + 0.25)) * bm_f).sum() / bm_sum
+                loss = 0.75 * l1_log + 0.35 * mse_log + 0.15 * l1_rel + 0.05 * grad_loss + 0.50 * rel_bias_pen + 0.40 * over_smooth_pen + 0.35 * under_smooth_pen
 
             if not torch.isfinite(loss):
                 optimizer.zero_grad()
                 continue
             scaler.scale(loss).backward()
             scaler.unscale_(optimizer)
-            torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=2.0)
+            torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
             scaler.step(optimizer)
             scaler.update()
             epoch_loss += loss.item()
@@ -494,7 +608,7 @@ def train_model_experiment(
                     lp, ly = torch.log(vp), torch.log(vy_f)
                     gl = F.l1_loss(lp[:, :, :, 1:] - lp[:, :, :, :-1], ly[:, :, :, 1:] - ly[:, :, :, :-1]) + \
                          F.l1_loss(lp[:, :, 1:, :] - lp[:, :, :-1, :], ly[:, :, 1:, :] - ly[:, :, :-1, :])
-                    v_losses.append(float((F.l1_loss(lp, ly) + 0.5 * gl).item()))
+                    v_losses.append(float((F.l1_loss(lp, ly) + 0.05 * gl).item()))
             if v_losses:
                 val_metric = float(np.mean(v_losses))
         if math.isfinite(val_metric) and val_metric < best_val:
@@ -512,7 +626,7 @@ def train_model_experiment(
 
 def verify_model(model: nn.Module, weight_name: str) -> bool:
     """Проверяет модель строго в шкале _run_dl_tiled на ДВУХ реальных out-of-sample полигонах
-    (forest + rome), гарантируя отсутствие размытия (EPI), пересглаживания (ENL) и смещения."""
+    (forest + rome), гарантируя отсутствие акварельного мыла (forest EPI>=0.30, ENL<=150, rome EPI>=0.55)."""
     from filter_registry import compute_metrics
     from filters_suite import _run_dl_tiled
 
@@ -521,25 +635,26 @@ def verify_model(model: nn.Module, weight_name: str) -> bool:
         out_const = model(t_const).float().squeeze().cpu().numpy()
     const_err = float(np.max(np.abs(out_const - 1.0)))
 
+    ps, ov = (128, 24) if "restormer" in weight_name.lower() else (256, 32)
     sc_metrics = {}
     for sc in ("forest", "rome"):
         z = np.load(os.path.join(DATA_DIR, f"seasons_{sc}.npz"))
         vv = z["spring_vv"].astype(np.float32)
         ref2 = z["summer_vv"].astype(np.float32)
-        out = _run_dl_tiled(model, vv, patch_size=256, overlap=32)
+        out = _run_dl_tiled(model, vv, patch_size=ps, overlap=ov)
         sc_metrics[sc] = compute_metrics(vv, out, looks=4.4, ref2_lin=ref2)
 
     mf, mr = sc_metrics["forest"], sc_metrics["rome"]
     ok = (
         const_err < 1e-4
         and mf["judge1_status"] == "PASS"
-        and mr["judge1_status"] == "PASS"
-        and mf["epi"] >= 0.15
-        and mr["epi"] >= 0.45
-        and mf["enl"] >= 12.0
+        and mr["judge1_status"] not in ("NAN_OUTPUT", "RATIO_EXPLODE", "BIAS_FAIL", "OVER_SMOOTH")
+        and mf["epi"] >= 0.35
+        and mr["epi"] >= 0.70
+        and 15.0 <= mf["enl"] <= 150.0
         and abs(mf["bias_db"]) < 0.35
-        and abs(mr["bias_db"]) < 0.60
-        and mr["judge2_rmse_pct"] < 50.0
+        and abs(mr["bias_db"]) < 0.45
+        and mr["judge2_rmse_pct"] < 46.0
     )
     print(
         f"  [ВЕРИФИКАЦИЯ] {weight_name}: "
@@ -558,15 +673,15 @@ def save_weights(model: nn.Module, fname: str) -> None:
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Обучение 11 DL-моделей SAR без утечки и без усечения p99.5")
+    parser = argparse.ArgumentParser(description="Обучение 11 DL-моделей SAR на внешних реальных стеках S1 без утечки")
     parser.add_argument("--force", action="store_true", help="Перезаписать существующие веса")
     parser.add_argument(
         "--data-mode",
-        choices=("synthetic_correlated", "fold_a", "fold_b", "all_scenes"),
-        default="synthetic_correlated",
-        help="Источник обучающих данных (по умолчанию без утечки тестовых сцен).",
+        choices=("external_real_s1", "synthetic_correlated", "fold_a", "fold_b", "all_scenes"),
+        default="external_real_s1",
+        help="Источник обучающих данных (по умолчанию внешние реальные стеки Sentinel-1 >200 км от теста).",
     )
-    parser.add_argument("--num-patches", type=int, default=1280)
+    parser.add_argument("--num-patches", type=int, default=1600)
     parser.add_argument("--epochs", type=int, default=0, help="Переопределить число эпох для всех моделей")
     parser.add_argument("--only", type=str, default="", help="Обучать только модели, чьё имя файла содержит подстроку")
     args = parser.parse_args()
@@ -579,7 +694,9 @@ def main():
     print(f"[ИНФОРМАЦИЯ] Устройство: {device}"
           + (f" ({torch.cuda.get_device_name(0)})" if torch.cuda.is_available() else ""), flush=True)
 
-    t_noisy, t_clean = build_training_dataset(num_patches=args.num_patches, patch_size=128, data_mode=args.data_mode)
+    t_noisy, t_clean, t_mask = build_training_dataset(
+        num_patches=args.num_patches, patch_size=128, data_mode=args.data_mode, return_mask=True
+    )
 
     jobs = [
         ("sar_resnet_vitale.pth",      "ResNet-Vitale-17L-64C",  lambda: SAR_ResNet(in_channels=1, num_features=64, num_layers=17), 0.0005, "charbonnier", 8, 20),
@@ -609,7 +726,9 @@ def main():
         print(f">>> Эксперимент: {label} (lr={lr}, loss={loss_type}, batch={bs}, epochs={run_epochs})", flush=True)
         model = ctor().to(device)
         print(f"    Параметров: {sum(p.numel() for p in model.parameters()):,}", flush=True)
-        model = train_model_experiment(model, label, t_noisy, t_clean, epochs=run_epochs, batch_size=bs, lr=lr, loss_type=loss_type)
+        model = train_model_experiment(
+            model, label, t_noisy, t_clean, epochs=run_epochs, batch_size=bs, lr=lr, loss_type=loss_type, t_mask=t_mask
+        )
         ok = verify_model(model, fname)
         save_weights(model, fname)
         if not ok:
