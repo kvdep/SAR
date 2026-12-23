@@ -1,0 +1,1305 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="ru" xml:lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <title>Техническое задание: предобработка, обесшумливание и контроль качества данных Sentinel-1 SAR</title>
+  <script src="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-chtml-full.js" type="text/javascript"></script>
+<script>window.MathJax={tex:{inlineMath:[['\\(','\\)']],displayMath:[['\\[','\\]']]},chtml:{scale:0.95},options:{enableMenu:false}};</script>
+  <style>
+    code{white-space: pre-wrap;}
+    span.smallcaps{font-variant: small-caps;}
+    span.underline{text-decoration: underline;}
+    div.column{display: inline-block; vertical-align: top; width: 50%;}
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    ul.task-list{list-style: none;}
+    pre > code.sourceCode { white-space: pre; position: relative; }
+    pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
+    pre > code.sourceCode > span:empty { height: 1.2em; }
+    code.sourceCode > span { color: inherit; text-decoration: inherit; }
+    div.sourceCode { margin: 1em 0; }
+    pre.sourceCode { margin: 0; }
+    @media screen {
+    div.sourceCode { overflow: auto; }
+    }
+    @media print {
+    pre > code.sourceCode { white-space: pre-wrap; }
+    pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
+    }
+    pre.numberSource code
+      { counter-reset: source-line 0; }
+    pre.numberSource code > span
+      { position: relative; left: -4em; counter-increment: source-line; }
+    pre.numberSource code > span > a:first-child::before
+      { content: counter(source-line);
+        position: relative; left: -1em; text-align: right; vertical-align: baseline;
+        border: none; display: inline-block;
+        -webkit-touch-callout: none; -webkit-user-select: none;
+        -khtml-user-select: none; -moz-user-select: none;
+        -ms-user-select: none; user-select: none;
+        padding: 0 4px; width: 4em;
+        color: #aaaaaa;
+      }
+    pre.numberSource { margin-left: 3em; border-left: 1px solid #aaaaaa;  padding-left: 4px; }
+    div.sourceCode
+      {   }
+    @media screen {
+    pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
+    }
+    code span.al { color: #ff0000; font-weight: bold; } /* Alert */
+    code span.an { color: #60a0b0; font-weight: bold; font-style: italic; } /* Annotation */
+    code span.at { color: #7d9029; } /* Attribute */
+    code span.bn { color: #40a070; } /* BaseN */
+    code span.bu { } /* BuiltIn */
+    code span.cf { color: #007020; font-weight: bold; } /* ControlFlow */
+    code span.ch { color: #4070a0; } /* Char */
+    code span.cn { color: #880000; } /* Constant */
+    code span.co { color: #60a0b0; font-style: italic; } /* Comment */
+    code span.cv { color: #60a0b0; font-weight: bold; font-style: italic; } /* CommentVar */
+    code span.do { color: #ba2121; font-style: italic; } /* Documentation */
+    code span.dt { color: #902000; } /* DataType */
+    code span.dv { color: #40a070; } /* DecVal */
+    code span.er { color: #ff0000; font-weight: bold; } /* Error */
+    code span.ex { } /* Extension */
+    code span.fl { color: #40a070; } /* Float */
+    code span.fu { color: #06287e; } /* Function */
+    code span.im { } /* Import */
+    code span.in { color: #60a0b0; font-weight: bold; font-style: italic; } /* Information */
+    code span.kw { color: #007020; font-weight: bold; } /* Keyword */
+    code span.op { color: #666666; } /* Operator */
+    code span.ot { color: #007020; } /* Other */
+    code span.pp { color: #bc7a00; } /* Preprocessor */
+    code span.sc { color: #4070a0; } /* SpecialChar */
+    code span.ss { color: #bb6688; } /* SpecialString */
+    code span.st { color: #4070a0; } /* String */
+    code span.va { color: #19177c; } /* Variable */
+    code span.vs { color: #4070a0; } /* VerbatimString */
+    code span.wa { color: #60a0b0; font-weight: bold; font-style: italic; } /* Warning */
+  </style>
+<style>
+  :root{--bg:#fbfaf7;--fg:#1f2328;--muted:#5b616b;--line:#dcd8cf;--accent:#1d6b4f;--code:#f0ede6;--side:#f3f1ec}
+  @media (prefers-color-scheme:dark){:root{--bg:#16181b;--fg:#e6e6e3;--muted:#a4a9b1;--line:#33373d;--accent:#6fc7a2;--code:#22262b;--side:#1c1f23}}
+  html{scroll-behavior:smooth}
+  body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.6 "PT Serif",Georgia,"Times New Roman",serif;max-width:none;padding:0}
+  #TOC{position:fixed;top:0;left:0;bottom:0;width:320px;overflow-y:auto;background:var(--side);border-right:1px solid var(--line);padding:16px 14px;font:13px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;box-sizing:border-box}
+  #TOC ul{list-style:none;padding-left:12px;margin:2px 0}#TOC>ul{padding-left:0}
+  #TOC a{color:var(--fg);text-decoration:none}#TOC a:hover{color:var(--accent)}
+  #TOC>ul>li>a{font-weight:600}
+  main,.doc{margin-left:320px;padding:24px 48px 80px;max-width:1100px}
+  header#title-block-header{margin-left:320px;padding:32px 48px 0;max-width:1100px}
+  h1.title{font-size:1.9em;line-height:1.25;margin:0 0 .3em}
+  .subtitle{color:var(--muted);font-size:1.1em;margin:0}.date{color:var(--muted)}
+  h1,h2,h3,h4{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;line-height:1.3;scroll-margin-top:12px}
+  h1{font-size:1.6em;border-bottom:2px solid var(--accent);padding-bottom:.2em;margin-top:2.2em}
+  h2{font-size:1.3em;margin-top:1.8em}h3{font-size:1.1em;margin-top:1.4em}
+  a{color:var(--accent)}
+  table{border-collapse:collapse;margin:1em 0;font-size:.88em;display:block;overflow-x:auto;max-width:100%}
+  th,td{border:1px solid var(--line);padding:4px 8px;vertical-align:top;min-width:60px}
+  th{background:var(--side);text-align:left}
+  code{background:var(--code);padding:0 3px;border-radius:3px;font-size:.9em}
+  pre{background:var(--code);padding:10px 12px;overflow-x:auto;border-radius:4px;font-size:.85em;line-height:1.4}
+  pre code{background:none;padding:0}
+  figure{margin:1.2em 0;text-align:center}figure img,img{max-width:100%;height:auto;background:#fff;border-radius:4px}
+  figcaption{font-size:.88em;color:var(--muted);text-align:left;margin-top:.4em}
+  blockquote{border-left:3px solid var(--accent);margin:1em 0;padding:.2em 1em;color:var(--muted)}
+  .passport{border:1px solid var(--line);background:var(--side);padding:12px 16px;border-radius:6px;font-size:.95em}
+  mjx-container[display="true"]{overflow-x:auto;overflow-y:hidden;max-width:100%}
+  @media (max-width:900px){#TOC{position:static;width:auto;max-height:40vh;border-right:none;border-bottom:1px solid var(--line)}main,.doc,header#title-block-header{margin-left:0;padding:16px}}
+  @media print{#TOC{display:none}main,.doc,header#title-block-header{margin-left:0}}
+  </style>
+<style id="tut-css">
+:root{--tut-bg:#eef6f1;--tut-line:#1d6b4f;--w-bg:#ffffff;--c1:#1d6b4f;--c2:#2b6cb0;--c3:#b7791f;--c4:#6b46c1;--c5:#c53030;--c6:#2c7a7b;--c7:#718096;--cl:#a0aec0}
+@media (prefers-color-scheme:dark){:root{--tut-bg:#1b2a23;--tut-line:#6fc7a2;--w-bg:#1c1f23;--c1:#6fc7a2;--c2:#7fb3ea;--c3:#e2b25a;--c4:#b794f4;--c5:#fc8181;--c6:#68d3d3;--c7:#a0aec0;--cl:#5a6575}}
+.tut{background:var(--tut-bg);border-left:4px solid var(--tut-line);border-radius:6px;padding:12px 18px;margin:1.2em 0}
+.tut>.tut-title{font:600 .95em system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--tut-line);text-transform:uppercase;letter-spacing:.04em;margin-bottom:.3em}
+.tut dl{margin:.3em 0}.tut dt{font-weight:700;margin-top:.5em}.tut dd{margin:0 0 0 0}
+.task-card{border:1px solid var(--line);border-radius:8px;padding:6px 16px;margin:1em 0;background:var(--side)}
+.task-card table{font-size:.9em}
+.callout{border:1px dashed var(--line);border-radius:6px;padding:8px 14px;margin:1em 0}
+.callout.warn{border-color:#c53030}
+.widget{border:1px solid var(--line);border-radius:8px;padding:12px 16px;margin:1.4em 0;background:var(--w-bg)}
+.widget>.wtitle{font:600 .95em system-ui,sans-serif;margin-bottom:.4em}
+.widget>.wcap{font-size:.88em;color:var(--muted);margin-top:.5em}
+.wctrl{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:4px 18px;margin:.3em 0 .6em;font:13px system-ui,sans-serif}
+.wrow{display:flex;align-items:center;gap:8px}.wrow .wname{flex:0 0 46%;color:var(--muted)}.wrow input{flex:1;min-width:80px}.wrow .wval{flex:0 0 64px;text-align:right;font-variant-numeric:tabular-nums}
+.wchecks{display:flex;flex-wrap:wrap;gap:6px 14px}.wcheck{display:flex;align-items:center;gap:5px;cursor:pointer}
+.swatch{display:inline-block;width:14px;height:4px;border-radius:2px}
+.wbtn{font:12px system-ui,sans-serif;border-radius:4px;border:1px solid var(--line);padding:3px 7px;cursor:pointer;background:var(--side);color:var(--fg)}.wbtn.on{border-color:var(--c1);color:var(--c1)}.wbtn.off{color:var(--c5);border-color:var(--c5)}
+.wchart{width:100%;height:auto;display:block;font-family:system-ui,sans-serif}
+.wrow2{display:flex;flex-wrap:wrap;gap:12px}.wrow2 .wchart{flex:1 1 300px;width:auto}
+.wchart .grid{stroke:var(--line);stroke-width:.6}.wchart .axis{stroke:var(--muted);stroke-width:1}
+.wchart .tick{fill:var(--muted);font-size:11px}.wchart .alabel{fill:var(--muted);font-size:12px}.wchart .lbl{fill:var(--fg);font-size:11px}
+.wchart .line{fill:none;stroke:var(--c2);stroke-width:2}.wchart .thick{stroke-width:3}
+.wchart .dot{fill:var(--c2);stroke:var(--w-bg);stroke-width:.8}.wchart .dot.cloud{fill:var(--cl)}
+.wchart .bar{fill:var(--c2);opacity:.75}.wchart .bar.best{fill:var(--c1);opacity:.95}.wchart .bar.bad{fill:var(--c5)}
+.wchart .band{fill:var(--c3);opacity:.12}
+.wchart .vline{stroke:var(--fg);stroke-width:1.6}.wchart .dash{stroke-dasharray:5 4}
+.s1{stroke:var(--c1)!important;fill:var(--c1)}.wchart .line.s1,.wchart .vline.s1{fill:none}.s2{stroke:var(--c2)!important}.s3{stroke:var(--c3)!important}.s4{stroke:var(--c4)!important}.s5{stroke:var(--c5)!important}.s6{stroke:var(--c6)!important}.s7{stroke:var(--c7)!important}
+.wchart .dot.s1{fill:var(--c1)}.wchart .dot.s2{fill:var(--c2)}.wchart .dot.s3{fill:var(--c3)}.wchart .dot.s4{fill:var(--c4)}.wchart .dot.s5{fill:var(--c5)}.wchart .dot.s6{fill:var(--c6)}.wchart .dot.s7{fill:var(--c7)}
+.wchart .line.s2,.wchart .line.s3,.wchart .line.s4,.wchart .line.s5,.wchart .line.s6,.wchart .line.s7,.wchart .vline.s3,.wchart .vline.s5{fill:none}
+.wchart .bar.s1{fill:var(--c1)}.wchart .bar.s5{fill:var(--c5)}
+.wchart text.lbl.s3{fill:var(--c3)}.wchart text.lbl.s5{fill:var(--c5)}
+.swatch.s1{background:var(--c1)}.swatch.s2{background:var(--c2)}.swatch.s3{background:var(--c3)}.swatch.s4{background:var(--c4)}.swatch.s5{background:var(--c5)}.swatch.s6{background:var(--c6)}.swatch.s7{background:var(--c7)}
+.wbig{font:14px/1.5 system-ui,sans-serif;margin-top:.4em}.wmuted{color:var(--muted);font-size:.92em}.wnote{font:13px/1.5 system-ui,sans-serif;color:var(--muted);margin-top:.4em}
+.tag{display:inline-block;border-radius:4px;padding:0 6px;margin:2px 4px 2px 0;border:1.5px solid;font-size:.92em}
+.tag.s1{border-color:var(--c1);color:var(--c1);background:none}.tag.s3{border-color:var(--c3);color:var(--c3)}.tag.s5{border-color:var(--c5);color:var(--c5)}
+.wmem{position:relative;display:flex;height:26px;border:1px solid var(--line);border-radius:4px;overflow:visible;margin:.4em 0}
+.wmem .seg{height:100%}.wmem .seg.s1{background:var(--c1)}.wmem .seg.s2{background:var(--c2)}.wmem .seg.s3{background:var(--c3)}.wmem .seg.s4{background:var(--c4)}.wmem .seg.s5{background:var(--c5)}.wmem .seg.s6{background:var(--c6)}.wmem .seg.s7{background:var(--c7)}
+.wmem .lim{position:absolute;top:-6px;bottom:-6px;border-left:2px dashed var(--fg)}
+table.gloss td:first-child{white-space:nowrap;font-weight:600}
+.statusok{color:var(--c1);font-weight:700}.statuspart{color:var(--c3);font-weight:700}.statusbad{color:var(--c5);font-weight:700}
+.wchart text{stroke:none!important}
+
+.decision{border:2px solid var(--c3);border-radius:8px;padding:6px 16px;margin:1.2em 0;background:var(--side)}
+.edited{border-left:3px solid var(--c3);padding-left:12px}
+.wchart .bar.s2{fill:var(--c2)}.wchart .bar.s3{fill:var(--c3)}.wchart .bar.s4{fill:var(--c4)}.wchart .bar.s6{fill:var(--c6)}.wchart .bar.s7{fill:var(--c7)}
+.pgw-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin:1em 0}
+.pgw-card{border:1px solid var(--line);border-radius:8px;padding:8px 12px;background:var(--side);font-size:.95em}
+.pgw-card p{margin:.3em 0}.pgw-h{font:600 .85em system-ui,sans-serif;text-transform:uppercase;letter-spacing:.04em;color:var(--tut-line)}
+.pgw-steps{margin:.3em 0 .2em 1.1em;padding:0}.pgw-steps li{margin:.15em 0}
+.opener{border:2px solid var(--tut-line);border-radius:10px;padding:10px 18px;margin:1em 0 1.4em;background:var(--tut-bg)}
+.opener>.op-title{font:700 .95em system-ui,sans-serif;color:var(--tut-line);text-transform:uppercase;letter-spacing:.05em}
+.opener .widget{background:var(--w-bg)}
+.know{border-left:3px solid var(--c4);padding:2px 12px;margin:.8em 0}
+.know>b:first-child{color:var(--c4)}
+.wbtnrow{display:flex;flex-wrap:wrap;gap:6px 8px;margin:.2em 0 .5em;align-items:center}
+.tag.s2{border-color:var(--c2);color:var(--c2)}.tag.s4{border-color:var(--c4);color:var(--c4)}.tag.s6{border-color:var(--c6);color:var(--c6)}.tag.s7{border-color:var(--c7);color:var(--c7)}
+.wchart .bar.s2{fill:var(--c2)}.wchart .bar.s3{fill:var(--c3)}.wchart .bar.s4{fill:var(--c4)}.wchart .bar.s6{fill:var(--c6)}.wchart .bar.s7{fill:var(--c7)}
+.tzflow{width:100%;max-width:760px;display:block;margin:8px auto;font-size:12.5px}.tzflow rect{fill:var(--w-bg);stroke:var(--c7);stroke-width:1.3}.tzflow rect.k1{stroke:var(--c1);stroke-width:2}.tzflow rect.k2{stroke:var(--c2);stroke-width:2}.tzflow rect.k5{stroke:var(--c5);stroke-width:2}.tzflow rect.k3{stroke:var(--c3);stroke-width:2}.tzflow text{fill:currentColor}.tzflow .ar{stroke:var(--c7);stroke-width:1.4;fill:none;marker-end:url(#tzar)}.tzflow .lab{font-size:11px;fill:var(--c7)}.tzflow .band{fill:var(--tut-bg);stroke:none}
+.wtab{border-collapse:collapse;margin:4px 0 6px;font-size:.95em;width:100%}.wtab td{border:1px solid var(--cl);padding:3px 6px;vertical-align:top}
+.figcap{font-size:.92em;color:var(--c7);text-align:center;margin:2px 0 14px}
+.tzflow text{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+details.deep{border:1px solid var(--line);border-left:3px solid var(--c2);border-radius:6px;padding:7px 14px;margin:1em 0;background:var(--side)}
+details.deep>summary{cursor:pointer;font:600 .93em system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--c2);list-style:none;display:flex;align-items:center;gap:8px;padding:2px 0;user-select:none}
+details.deep>summary::-webkit-details-marker{display:none}
+details.deep>summary::before{content:"▸";display:inline-block;transition:transform .15s ease;font-size:.95em;flex:0 0 auto}
+details.deep[open]>summary::before{transform:rotate(90deg)}
+details.deep>.deep-body{margin-top:.6em;padding-top:.55em;border-top:1px dashed var(--line);font-size:.95em}
+details.deep>.deep-body p:first-child{margin-top:.2em}
+details.deep table{font-size:.88em}
+details.deep th,details.deep td{padding:4px 6px}
+details.deep .ref-list{font-size:.88em;color:var(--muted);margin:.6em 0 0;padding-left:1.3em}
+details.deep .ref-list li{margin:.25em 0}
+.num-hl{font-weight:700;color:var(--c5)}
+.num-ok{font-weight:700;color:var(--c1)}
+.badge{display:inline-block;font:600 .82em/1.35 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;padding:1px 6px;border-radius:4px;text-decoration:none!important;white-space:nowrap;border:1px solid;vertical-align:baseline}
+.badge.mod{background:rgba(29,107,79,.10);border-color:var(--c1);color:var(--c1)}
+.badge.art{background:rgba(183,121,31,.11);border-color:var(--c3);color:var(--c3)}
+a.badge:hover{filter:brightness(.92);text-decoration:underline!important}
+.io-card{border:1px solid var(--line);border-left:4px solid var(--c2);border-radius:8px;padding:10px 14px;margin:.8em 0 1em;background:var(--side);font-size:.94em}
+.io-card>.io-title{font:700 .85em system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--c2);text-transform:uppercase;letter-spacing:.04em;margin-bottom:.45em}
+.io-row{padding:.3em 0}.io-row+.io-row{border-top:1px dashed var(--line);margin-top:.35em;padding-top:.45em}
+.io-head{margin-bottom:.25em}.io-meta{font-size:.86em;color:var(--muted);margin-left:6px}
+.io-line{margin:.2em 0;line-height:1.55}.io-lbl{font-weight:600;color:var(--muted);margin-right:4px}.io-name{color:var(--fg)}
+.io-note{margin-top:.45em;padding-top:.4em;border-top:1px dashed var(--line);font-size:.9em;color:var(--muted)}
+.ext-io{display:inline-block;font-size:.86em;color:var(--muted);background:var(--w-bg);border:1px dashed var(--line);border-radius:4px;padding:0 5px}
+.reg-filter-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:1em 0;padding:8px 12px;border:1px solid var(--line);border-radius:8px;background:var(--side);font:13px system-ui,sans-serif}
+.reg-filter-bar input{flex:1 1 260px;min-width:200px;padding:5px 9px;border:1px solid var(--line);border-radius:5px;background:var(--w-bg);color:var(--fg);font:13px system-ui,sans-serif}
+.reg-table-wrap{overflow-x:auto;margin:.6em 0 1.4em}
+table.reg-table{font-size:.88em;width:100%;border-collapse:collapse}
+table.reg-table th,table.reg-table td{padding:6px 8px;vertical-align:top}
+table.reg-table tr:target{outline:2px solid var(--c2);background:rgba(43,108,176,.09)}
+.reg-sub{font-size:.88em;color:var(--muted)}
+.badge-cell{line-height:1.8}
+@media print{details.deep,.io-card{break-inside:avoid}.reg-filter-bar{display:none}}
+
+</style>
+<style id="diagram-css">
+figure.diagram{background:#fff;color:#1f2328;border:1px solid var(--line);border-radius:8px;padding:14px 16px;margin:1.6em 0;text-align:center}
+figure.diagram svg{max-width:100%;height:auto}
+figure.diagram figcaption{color:#4a5159;text-align:left;margin-top:.6em}
+figure.diagram ul.legend{text-align:left;font-size:.88em;color:#33383f;margin:.6em 0 0 1.2em;padding:0}
+figure.diagram details{text-align:left;margin-top:.5em;font-size:.85em;color:#4a5159}
+figure.diagram details summary{cursor:pointer}
+figure.diagram details pre{background:#f4f2ec;color:#1f2328;max-height:360px}
+</style>
+</head>
+<body>
+<header id="title-block-header">
+  <h1 class="title">Техническое задание: предобработка, обесшумливание и контроль качества данных Sentinel-1 SAR</h1>
+  <p class="subtitle">Подсистемы загрузки, радиометрической подготовки, односнимочного и многовременного обесшумливания, метрик без эталона и интеграции в P0/P1</p>
+  <p class="date">Рабочая редакция от 23.12.2026 · кодовая база SAR (коммит 963f90a, схема 2026-12-20-single-orbit-v2)</p>
+</header>
+<nav id="TOC" role="doc-toc">
+<h2 id="toc-title">Содержание</h2>
+<ul>
+<li><a href="#registry-glossary">Реестр модулей и артефактов (единый глоссарий)</a>
+<ul>
+<li><a href="#glossary-modules">Г.1 Глоссарий модулей (12 модулей)</a></li>
+<li><a href="#glossary-artifacts">Г.2 Глоссарий артефактов данных (16 артефактов)</a></li>
+</ul></li>
+<li><a href="#how-to-read">Как читать этот документ</a></li>
+<li><a href="#part-u">Часть 0. Учебное введение: физика SAR, спекл и почему классические метрики врут</a>
+<ul>
+<li><a href="#u1">У.1 Задача целиком: зачем SAR в контуре мониторинга леса</a></li>
+<li><a href="#u2">У.2 Физика Sentinel-1 IW GRD RTC: поляризации, рельеф и орбиты</a></li>
+<li><a href="#u3">У.3 Модель спекла Гудмана, логарифмическое смещение и корреляция</a></li>
+<li><a href="#u4">У.4 Почему стандартные метрики противоречат друг другу и как их обмануть</a></li>
+<li><a href="#u5">У.5 Сквозные архитектурные решения системы SAR</a></li>
+</ul></li>
+<li><a href="#part-1">Часть 1. Подсистема S1-P0: выгрузка, геометрия орбит и паспорт шума сцены</a>
+<ul>
+<li><a href="#s1-m0">1. Модуль загрузки Sentinel-1 IW GRD RTC с изоляцией орбит (SAR-ВЫГРУЗКА-01)</a></li>
+<li><a href="#s1-m1">2. Модуль геометрии рельефа, маски layover/shadow и сетки (SAR-ПРЕДОБРАБОТКА-01)</a></li>
+<li><a href="#s1-m2">3. Модуль паспорта шума сцены и точечных отражателей (SAR-ПРЕДОБРАБОТКА-02)</a></li>
+</ul></li>
+<li><a href="#part-2">Часть 2. Подсистема S1-P1: обесшумливание SAR и контроль качества</a>
+<ul>
+<li><a href="#s1-d1">Глава 1. Система контроля качества без эталона: Судья 1 и Судья 2 (SAR-КАЛИБРОВКА-01)</a></li>
+<li><a href="#s1-d2">Глава 2. Односнимочное обесшумливание без временных рядов (SAR-ОБЕСШУМЛИВАНИЕ-01)</a></li>
+<li><a href="#s1-d3">Глава 3. Многовременное обесшумливание RABASAR (SAR-ОБЕСШУМЛИВАНИЕ-02)</a></li>
+<li><a href="#s1-d4">Глава 4. Сезонные окна, холодный старт и кросс-годовой архив (SAR-ПРЕДОБРАБОТКА-03, SAR-АРХИВ-01)</a></li>
+<li><a href="#s1-d5">Глава 5. Маршрутизатор режимов, детекция гарей и фьюжн ASC + DESC (SAR-ОБЕСШУМЛИВАНИЕ-03, SAR-ДЕТЕКЦИЯ-01)</a></li>
+<li><a href="#s1-d6">Глава 6. Обучение нейросетей без утечки данных и аудит весов (SAR-КАЛИБРОВКА-02)</a></li>
+<li><a href="#s1-d7">Глава 7. Результаты на 8 полигонах и верификация экспериментов E1–E8</a></li>
+<li><a href="#s1-d8">Глава 8. Реестр чисел, риски и источники (SAR-ОРКЕСТРАТОР-01)</a></li>
+</ul></li>
+<li><a href="#part-3">Часть 3. Карта бэклога задач (проект Data) и приёмка</a>
+<ul>
+<li><a href="#r1">Р.1 DATA-SAR-01: Строгое разделение потоков S1 RTC по орбитальным трекам (P0)</a></li>
+<li><a href="#r2">Р.2 DATA-SAR-02: Генерация маски layover/shadow и локального угла падения по ЦМР (P1)</a></li>
+<li><a href="#r3">Р.3 DATA-SAR-03: Единый модуль обесшумливания s1_despeckle под контракт pipeline_core (P1)</a></li>
+<li><a href="#r4">Р.4 DATA-SAR-04: Стыковка сезонных окон с фронтами оптики и прошлогодним архивом (P1)</a></li>
+<li><a href="#r5">Р.5 DATA-SAR-05: Всепогодный детектор гарей и фьюжн ASC + DESC в Геокуб 240 м (P2)</a></li>
+</ul></li>
+<li><a href="#part-4">Часть 4. Интеграция с SentinelDenoising и требования к упаковке в pipeline_core</a>
+<ul>
+<li><a href="#s1">С.1 Карта стыковки SAR с оптическим контуром P0/P1</a></li>
+<li><a href="#s2">С.2 Соответствие спецификации разрабатываемых модулей (pipeline_core)</a></li>
+<li><a href="#s3">С.3 Ключевые инженерные инварианты SAR-конвейера</a></li>
+</ul></li>
+</ul>
+</nav>
+<main>
+
+<section id="registry-glossary" class="level1">
+<h1>Реестр модулей и артефактов (единый глоссарий)</h1>
+<div class="tut"><div class="tut-title">Система именования в документе</div>
+<p>Коды модулей и артефактов отделены от математических переменных, чтобы в формулах, таблицах и паспортах глав не возникало двусмысленности. Все префиксы <code>SAR-*</code> привязаны к общей схеме проекта и прямо стыкуются с общими слоями <code>АРТЕФАКТ-02..05</code>, <code>АРТЕФАКТ-17</code>, <code>АРТЕФАКТ-25</code> и <code>АРТЕФАКТ-27</code> из оптического ТЗ.</p>
+<ul>
+<li><span class="badge mod">SAR-ВЫГРУЗКА-*</span> — получение гранул Sentinel-1 RTC из STAC с изоляцией орбит.</li>
+<li><span class="badge mod">SAR-ПРЕДОБРАБОТКА-*</span> — геометрия теней/наложений, паспорт шума и сборка однородного сезонного пула.</li>
+<li><span class="badge mod">SAR-ОБЕСШУМЛИВАНИЕ-*</span> — односнимочный режим, многовременной RABASAR и маршрутизатор режимов.</li>
+<li><span class="badge mod">SAR-ДЕТЕКЦИЯ-*</span> — внутриорбитные лог-аномалии гарей/рубок и слияние ASC + DESC.</li>
+<li><span class="badge mod">SAR-КАЛИБРОВКА-*</span> — контроль качества без эталона (Судья 1 и Судья 2) и обучение DL-весов без утечки.</li>
+<li><span class="badge mod">SAR-АРХИВ-*</span> — сжатое хранение посезонных суперизображений для устранения холодного старта.</li>
+<li><span class="badge mod">SAR-ОРКЕСТРАТОР-*</span> — сборка графа зависимостей и упаковка под <code>pipeline_core</code>.</li>
+<li><span class="badge art">SAR-АРТЕФАКТ-*</span> — наборы данных, маски, паспорта, веса и отчёты между модулями.</li>
+</ul>
+</div>
+<div class="reg-filter-bar">
+<label for="reg-filter">Быстрый поиск по глоссариям:</label>
+<input id="reg-filter" type="search" placeholder="например: RABASAR, s1_loader, Судья, SAR-АРТЕФАКТ-10, layover..." />
+<span id="reg-filter-count" class="reg-sub"></span>
+</div>
+
+<section id="glossary-modules" class="level2">
+<h2>Г.1 Глоссарий модулей (12 модулей)</h2>
+<div class="reg-table-wrap">
+<table class="reg-table" id="tbl-glossary-modules">
+<thead><tr><th>Код</th><th>Название и назначение</th><th>Требования</th><th>Тип / пакет</th><th>Входы</th><th>Выходы</th><th>Глава</th></tr></thead>
+<tbody><tr id="mod-sar-vygr-01" data-search="sar-выгрузка-01 модуль загрузки sentinel-1 iw grd rtc по орбитальным трекам фт-sar-m0-* s1_loader выгрузка (в)"><td><span class="badge mod">SAR-ВЫГРУЗКА-01</span></td><td><b>Модуль загрузки Sentinel-1 IW GRD RTC по орбитальным трекам</b><br><span class="reg-sub">Поиск и ленивое чтение гранул Sentinel-1 RTC из STAC-каталога со строгим разделением по (relative_orbit, orbit_state) и сохранением nodata ≤ 1e-5 без подстановочных констант.</span></td><td><code>ФТ-SAR-M0-*</code></td><td>Выгрузка (В)<br><span class="reg-sub"><code>s1_loader</code></span></td><td class="badge-cell"><span class="ext-io">Запрос территории GeoJSON + период</span> <span class="ext-io">STAC Sentinel-1 RTC</span></td><td class="badge-cell"><a class="badge art" href="#art-sar-01">SAR-АРТЕФАКТ-01</a></td><td><a href="#s1-m0">перейти</a></td></tr><tr id="mod-sar-pred-01" data-search="sar-предобработка-01 модуль геометрии рельефа, маски layover/shadow и приведения сетки фт-sar-m1-* s1_geometry_rtc обработка (о)"><td><span class="badge mod">SAR-ПРЕДОБРАБОТКА-01</span></td><td><b>Модуль геометрии рельефа, маски layover/shadow и приведения сетки</b><br><span class="reg-sub">Расчёт маски радиолокационных теней, наложений склонов и локального угла падения θ_loc по ЦМР GLO-30 для каждого орбитального трека, формирование битового слоя qa_s1.</span></td><td><code>ФТ-SAR-M1-*</code></td><td>Обработка (О)<br><span class="reg-sub"><code>s1_geometry_rtc</code></span></td><td class="badge-cell"><a class="badge art" href="#art-sar-01">SAR-АРТЕФАКТ-01</a> <span class="ext-io">АРТЕФАКТ-02 ЦМР GLO-30</span></td><td class="badge-cell"><a class="badge art" href="#art-sar-02">SAR-АРТЕФАКТ-02</a> <a class="badge art" href="#art-sar-03">SAR-АРТЕФАКТ-03</a></td><td><a href="#s1-m1">перейти</a></td></tr><tr id="mod-sar-pred-02" data-search="sar-предобработка-02 модуль паспорта шума сцены и детекции точечных отражателей фт-sar-m2-* s1_noise_passport обработка (о)"><td><span class="badge mod">SAR-ПРЕДОБРАБОТКА-02</span></td><td><b>Модуль паспорта шума сцены и детекции точечных отражателей</b><br><span class="reg-sub">Эмпирическая оценка числа взглядов L по паре дат одной орбиты через точное обращение Beta(L,L) IQR, оценка пространственной автокорреляции спекла ρ_S(1) и выделение точечных целей.</span></td><td><code>ФТ-SAR-M2-*</code></td><td>Обработка (О)<br><span class="reg-sub"><code>s1_noise_passport</code></span></td><td class="badge-cell"><a class="badge art" href="#art-sar-02">SAR-АРТЕФАКТ-02</a> <a class="badge art" href="#art-sar-03">SAR-АРТЕФАКТ-03</a></td><td class="badge-cell"><a class="badge art" href="#art-sar-04">SAR-АРТЕФАКТ-04</a> <a class="badge art" href="#art-sar-05">SAR-АРТЕФАКТ-05</a></td><td><a href="#s1-m2">перейти</a></td></tr><tr id="mod-sar-pred-03" data-search="sar-предобработка-03 модуль формирования однородного сезонного пула фт-sar-d4-* s1_seasonal_pool обработка (о)"><td><span class="badge mod">SAR-ПРЕДОБРАБОТКА-03</span></td><td><b>Модуль формирования однородного сезонного пула</b><br><span class="reg-sub">Отбор кадров одной орбиты и одной из 6 физических фаз поверхности по фронтам оптики, ERA5-Land и SAR-фильтру погодных выбросов без календарных констант.</span></td><td><code>ФТ-SAR-D4-*</code></td><td>Обработка (О)<br><span class="reg-sub"><code>s1_seasonal_pool</code></span></td><td class="badge-cell"><a class="badge art" href="#art-sar-02">SAR-АРТЕФАКТ-02</a> <span class="ext-io">АРТЕФАКТ-04 ERA5</span> <span class="ext-io">АРТЕФАКТ-17 Фронты</span> <a class="badge art" href="#art-sar-14">SAR-АРТЕФАКТ-14</a></td><td class="badge-cell"><a class="badge art" href="#art-sar-06">SAR-АРТЕФАКТ-06</a></td><td><a href="#s1-d4">перейти</a></td></tr><tr id="mod-sar-obes-01" data-search="sar-обесшумливание-01 модуль односнимочного обесшумливания без временных рядов фт-sar-d2-* s1_despeckle_single модель (м) / обработка (о)"><td><span class="badge mod">SAR-ОБЕСШУМЛИВАНИЕ-01</span></td><td><b>Модуль односнимочного обесшумливания без временных рядов</b><br><span class="reg-sub">Очистка одиночного кадра (M = 1) или локального контура свежего изменения через нейросетевой каскад, RPN-Trigamma, YOLO26-n либо безтренировочные SD-Nagao / TAU-P / CF-NLS-YJ.</span></td><td><code>ФТ-SAR-D2-*</code></td><td>Модель (М) / Обработка (О)<br><span class="reg-sub"><code>s1_despeckle_single</code></span></td><td class="badge-cell"><a class="badge art" href="#art-sar-02">SAR-АРТЕФАКТ-02</a> <a class="badge art" href="#art-sar-04">SAR-АРТЕФАКТ-04</a> <a class="badge art" href="#art-sar-15">SAR-АРТЕФАКТ-15</a></td><td class="badge-cell"><a class="badge art" href="#art-sar-08">SAR-АРТЕФАКТ-08</a></td><td><a href="#s1-d2">перейти</a></td></tr><tr id="mod-sar-obes-02" data-search="sar-обесшумливание-02 модуль многовременного обесшумливания rabasar фт-sar-d3-* s1_despeckle_rabasar обработка (о) / модель (м)"><td><span class="badge mod">SAR-ОБЕСШУМЛИВАНИЕ-02</span></td><td><b>Модуль многовременного обесшумливания RABASAR</b><br><span class="reg-sub">Сборка суперизображения s(p) в режимах LOO, BWAM-Joint или облегчённой предочистки loo_light/bwam_light, вычисление отношения τ_t = w_t/s, очистка τ_t и реконструкция v̂_t = s·τ̂_t.</span></td><td><code>ФТ-SAR-D3-*</code></td><td>Обработка (О) / Модель (М)<br><span class="reg-sub"><code>s1_despeckle_rabasar</code></span></td><td class="badge-cell"><a class="badge art" href="#art-sar-06">SAR-АРТЕФАКТ-06</a> <a class="badge art" href="#art-sar-04">SAR-АРТЕФАКТ-04</a> <a class="badge art" href="#art-sar-15">SAR-АРТЕФАКТ-15</a></td><td class="badge-cell"><a class="badge art" href="#art-sar-07">SAR-АРТЕФАКТ-07</a> <a class="badge art" href="#art-sar-09">SAR-АРТЕФАКТ-09</a></td><td><a href="#s1-d3">перейти</a></td></tr><tr id="mod-sar-obes-03" data-search="sar-обесшумливание-03 маршрутизатор режимов и унификация выхода фт-sar-d5-* s1_despeckle_router обработка (о)"><td><span class="badge mod">SAR-ОБЕСШУМЛИВАНИЕ-03</span></td><td><b>Маршрутизатор режимов и унификация выхода</b><br><span class="reg-sub">Автоматический выбор ветки обработки по размеру пула M_pool, фазе поверхности и локальному GLR-сигналу изменения; расчёт остаточной дисперсии σ²_ln и сборка единого куба.</span></td><td><code>ФТ-SAR-D5-*</code></td><td>Обработка (О)<br><span class="reg-sub"><code>s1_despeckle_router</code></span></td><td class="badge-cell"><a class="badge art" href="#art-sar-06">SAR-АРТЕФАКТ-06</a> <a class="badge art" href="#art-sar-08">SAR-АРТЕФАКТ-08</a> <a class="badge art" href="#art-sar-09">SAR-АРТЕФАКТ-09</a></td><td class="badge-cell"><a class="badge art" href="#art-sar-10">SAR-АРТЕФАКТ-10</a></td><td><a href="#s1-d5">перейти</a></td></tr><tr id="mod-sar-det-01" data-search="sar-детекция-01 модуль детекции изменений, гарей и фьюжна asc + desc фт-sar-d5-* s1_change_detector обработка (о)"><td><span class="badge mod">SAR-ДЕТЕКЦИЯ-01</span></td><td><b>Модуль детекции изменений, гарей и фьюжна ASC + DESC</b><br><span class="reg-sub">Расчёт внутриорбитных лог-аномалий ΔVH и Δ(VH/VV), слияние восходящей и нисходящей орбит с весом ~layover_shadow, фильтрация компонент ≥ 20 пикс. (1.8 га) и агрегация на сетку 240 м.</span></td><td><code>ФТ-SAR-D5-*</code></td><td>Обработка (О)<br><span class="reg-sub"><code>s1_change_detector</code></span></td><td class="badge-cell"><a class="badge art" href="#art-sar-10">SAR-АРТЕФАКТ-10</a> <a class="badge art" href="#art-sar-14">SAR-АРТЕФАКТ-14</a> <span class="ext-io">АРТЕФАКТ-03 Лес</span> <span class="ext-io">АРТЕФАКТ-05 FIRMS</span></td><td class="badge-cell"><a class="badge art" href="#art-sar-12">SAR-АРТЕФАКТ-12</a> <a class="badge art" href="#art-sar-13">SAR-АРТЕФАКТ-13</a></td><td><a href="#s1-d5">перейти</a></td></tr><tr id="mod-sar-kal-01" data-search="sar-калибровка-01 модуль контроля качества без эталона (судья 1 и судья 2) фт-sar-d1-* s1_quality_eval обработка (о)"><td><span class="badge mod">SAR-КАЛИБРОВКА-01</span></td><td><b>Модуль контроля качества без эталона (Судья 1 и Судья 2)</b><br><span class="reg-sub">Проверка остатка r = I/Î по порогам величины эффекта (Bias, Var(ln r), Δρ) с непрерывным скором S₁ и ранжирование по несмещённому лог-риску Судьи 2 на независимой дате орбиты для VV и VH.</span></td><td><code>ФТ-SAR-D1-*</code></td><td>Обработка (О)<br><span class="reg-sub"><code>s1_quality_eval</code></span></td><td class="badge-cell"><a class="badge art" href="#art-sar-02">SAR-АРТЕФАКТ-02</a> <a class="badge art" href="#art-sar-10">SAR-АРТЕФАКТ-10</a> <a class="badge art" href="#art-sar-04">SAR-АРТЕФАКТ-04</a></td><td class="badge-cell"><a class="badge art" href="#art-sar-11">SAR-АРТЕФАКТ-11</a> <a class="badge art" href="#art-sar-16">SAR-АРТЕФАКТ-16</a></td><td><a href="#s1-d1">перейти</a></td></tr><tr id="mod-sar-kal-02" data-search="sar-калибровка-02 модуль обучения нейросетей без утечки данных фт-sar-d6-* s1_dl_trainer модель (м)"><td><span class="badge mod">SAR-КАЛИБРОВКА-02</span></td><td><b>Модуль обучения нейросетей без утечки данных</b><br><span class="reg-sub">Обучение 11 односнимочных и ratio-архитектур на 8 географически изолированных (> 200 км) реальных единоорбитных стеках Sentinel-1 RTC с median-LOO целями и проверкой происхождения.</span></td><td><code>ФТ-SAR-D6-*</code></td><td>Модель (М)<br><span class="reg-sub"><code>s1_dl_trainer</code></span></td><td class="badge-cell"><span class="ext-io">8 внешних стеков S1 RTC (> 200 км)</span></td><td class="badge-cell"><a class="badge art" href="#art-sar-15">SAR-АРТЕФАКТ-15</a></td><td><a href="#s1-d6">перейти</a></td></tr><tr id="mod-sar-arh-01" data-search="sar-архив-01 модуль компактного посезонного архива sar фт-sar-d4-* s1_archive обработка (о)"><td><span class="badge mod">SAR-АРХИВ-01</span></td><td><b>Модуль компактного посезонного архива SAR</b><br><span class="reg-sub">Хранение робастных суперизображений по парам (relative_orbit, pheno_phase) в float16/int16 (~16 Б/пиксель-орбиту-фазу) и исключение до-пожарных кадров при флаге П24.</span></td><td><code>ФТ-SAR-D4-*</code></td><td>Обработка (О)<br><span class="reg-sub"><code>s1_archive</code></span></td><td class="badge-cell"><a class="badge art" href="#art-sar-07">SAR-АРТЕФАКТ-07</a> <span class="ext-io">АРТЕФАКТ-23 / 25 Нарушения P1</span></td><td class="badge-cell"><a class="badge art" href="#art-sar-14">SAR-АРТЕФАКТ-14</a></td><td><a href="#s1-d4">перейти</a></td></tr><tr id="mod-sar-ork-01" data-search="sar-оркестратор-01 оркестратор sar-контура под pipeline_core нфт-sar-* s1_orchestrator оркестратор"><td><span class="badge mod">SAR-ОРКЕСТРАТОР-01</span></td><td><b>Оркестратор SAR-контура под pipeline_core</b><br><span class="reg-sub">Управление графом зависимостей S1-P0 → S1-P1 → Геокуб 240 м, контроль бюджета памяти чанков через map_overlap, проверка конфигураций и единая запись Zarr v3.</span></td><td><code>НФТ-SAR-*</code></td><td>Оркестратор<br><span class="reg-sub"><code>s1_orchestrator</code></span></td><td class="badge-cell"><span class="ext-io">pipeline.yaml + GeoJSON</span></td><td class="badge-cell"><a class="badge art" href="#art-sar-13">SAR-АРТЕФАКТ-13</a> <a class="badge art" href="#art-sar-16">SAR-АРТЕФАКТ-16</a></td><td><a href="#s1-d8">перейти</a></td></tr></tbody>
+</table></div>
+</section>
+
+<section id="glossary-artifacts" class="level2">
+<h2>Г.2 Глоссарий артефактов данных (16 артефактов)</h2>
+<div class="reg-table-wrap">
+<table class="reg-table" id="tbl-glossary-artifacts">
+<thead><tr><th>Код</th><th>Название и состав</th><th>Формат</th><th>Производитель</th><th>Потребители</th></tr></thead>
+<tbody><tr id="art-sar-01" data-search="sar-артефакт-01 сырые единоорбитные гранулы sentinel-1 rtc zarr / npz (float32)"><td><span class="badge art">SAR-АРТЕФАКТ-01</span></td><td><b>Сырые единоорбитные гранулы Sentinel-1 RTC</b><br><span class="reg-sub">Растры VV и VH в линейной мощности γ⁰, сгруппированные по (relative_orbit, orbit_state), с явным nodata = 0.0 и метаданными дат пролёта.</span></td><td><code>Zarr / NPZ (float32)</code></td><td class="badge-cell"><a class="badge mod" href="#mod-sar-vygr-01">SAR-ВЫГРУЗКА-01</a></td><td class="badge-cell"><a class="badge mod" href="#mod-sar-pred-01">SAR-ПРЕДОБРАБОТКА-01</a></td></tr><tr id="art-sar-02" data-search="sar-артефакт-02 выровненный единоорбитный куб sar (10 м / 30 м utm) zarr v3 + zstd"><td><span class="badge art">SAR-АРТЕФАКТ-02</span></td><td><b>Выровненный единоорбитный куб SAR (10 м / 30 м UTM)</b><br><span class="reg-sub">Совмещённый по общему пересечению куб линейных интенсивностей γ⁰_VV, γ⁰_VH без интерполяции поверх nodata. Расширяет АРТЕФАКТ-27 оптического ТЗ разделением орбит.</span></td><td><code>Zarr v3 + Zstd</code></td><td class="badge-cell"><a class="badge mod" href="#mod-sar-pred-01">SAR-ПРЕДОБРАБОТКА-01</a></td><td class="badge-cell"><a class="badge mod" href="#mod-sar-pred-02">SAR-ПРЕДОБРАБОТКА-02</a> <a class="badge mod" href="#mod-sar-pred-03">SAR-ПРЕДОБРАБОТКА-03</a></td></tr><tr id="art-sar-03" data-search="sar-артефакт-03 геометрическая маска qa_s1 и локальный угол падения θ_loc zarr (uint16 + float32)"><td><span class="badge art">SAR-АРТЕФАКТ-03</span></td><td><b>Геометрическая маска qa_s1 и локальный угол падения θ_loc</b><br><span class="reg-sub">Битовая маска uint16 (nodata, layover, radar_shadow, low_snr, weather_outlier, glr_fallback) и растр локального угла падения для каждого трека.</span></td><td><code>Zarr (uint16 + float32)</code></td><td class="badge-cell"><a class="badge mod" href="#mod-sar-pred-01">SAR-ПРЕДОБРАБОТКА-01</a></td><td class="badge-cell"><a class="badge mod" href="#mod-sar-pred-02">SAR-ПРЕДОБРАБОТКА-02</a> <a class="badge mod" href="#mod-sar-det-01">SAR-ДЕТЕКЦИЯ-01</a></td></tr><tr id="art-sar-04" data-search="sar-артефакт-04 паспорт шума сцены json / parquet"><td><span class="badge art">SAR-АРТЕФАКТ-04</span></td><td><b>Паспорт шума сцены</b><br><span class="reg-sub">Таблица эмпирических параметров по каналам VV и VH: L_est, ψ₁(L_est), ρ_S(1), valid_frac и границы самых однородных квадратов 32×32.</span></td><td><code>JSON / Parquet</code></td><td class="badge-cell"><a class="badge mod" href="#mod-sar-pred-02">SAR-ПРЕДОБРАБОТКА-02</a></td><td class="badge-cell"><a class="badge mod" href="#mod-sar-obes-01">SAR-ОБЕСШУМЛИВАНИЕ-01</a> <a class="badge mod" href="#mod-sar-kal-01">SAR-КАЛИБРОВКА-01</a></td></tr><tr id="art-sar-05" data-search="sar-артефакт-05 маска точечных отражателей zarr (uint8)"><td><span class="badge art">SAR-АРТЕФАКТ-05</span></td><td><b>Маска точечных отражателей</b><br><span class="reg-sub">Бинарный слой детерминированных целей (здания, опоры ЛЭП, скалы, суда), исключаемых из статистик спекла и отдельно проверяемых на сохранность пика.</span></td><td><code>Zarr (uint8)</code></td><td class="badge-cell"><a class="badge mod" href="#mod-sar-pred-02">SAR-ПРЕДОБРАБОТКА-02</a></td><td class="badge-cell"><a class="badge mod" href="#mod-sar-kal-01">SAR-КАЛИБРОВКА-01</a></td></tr><tr id="art-sar-06" data-search="sar-артефакт-06 однородный сезонный пул кадров орбиты xarray.dataset"><td><span class="badge art">SAR-АРТЕФАКТ-06</span></td><td><b>Однородный сезонный пул кадров орбиты</b><br><span class="reg-sub">Отфильтрованный стек дат w_1…w_M одной относительной орбиты и одной физической фазы, дополненный при M < 8 архивом прошлого года и очищенный от погодных выбросов.</span></td><td><code>xarray.Dataset</code></td><td class="badge-cell"><a class="badge mod" href="#mod-sar-pred-03">SAR-ПРЕДОБРАБОТКА-03</a></td><td class="badge-cell"><a class="badge mod" href="#mod-sar-obes-02">SAR-ОБЕСШУМЛИВАНИЕ-02</a> <a class="badge mod" href="#mod-sar-obes-03">SAR-ОБЕСШУМЛИВАНИЕ-03</a></td></tr><tr id="art-sar-07" data-search="sar-артефакт-07 суперизображение s(p) и карта glr-весов xarray.dataset (float32)"><td><span class="badge art">SAR-АРТЕФАКТ-07</span></td><td><b>Суперизображение s(p) и карта GLR-весов</b><br><span class="reg-sub">Опорное суперизображение (LOO, BWAM-Joint или light-denoised), эффективное число взглядов L_s(p) и пиксельная карта весов сходства с целевым кадром.</span></td><td><code>xarray.Dataset (float32)</code></td><td class="badge-cell"><a class="badge mod" href="#mod-sar-obes-02">SAR-ОБЕСШУМЛИВАНИЕ-02</a></td><td class="badge-cell"><a class="badge mod" href="#mod-sar-arh-01">SAR-АРХИВ-01</a></td></tr><tr id="art-sar-08" data-search="sar-артефакт-08 односнимочный обесшумленный куб (m = 1) xarray.dataset (float32)"><td><span class="badge art">SAR-АРТЕФАКТ-08</span></td><td><b>Односнимочный обесшумленный куб (M = 1)</b><br><span class="reg-sub">Оценка γ̂⁰_VV и γ̂⁰_VH без использования временного ряда для холодного старта, мокрого снега и зон локальной GLR-тревоги.</span></td><td><code>xarray.Dataset (float32)</code></td><td class="badge-cell"><a class="badge mod" href="#mod-sar-obes-01">SAR-ОБЕСШУМЛИВАНИЕ-01</a></td><td class="badge-cell"><a class="badge mod" href="#mod-sar-obes-03">SAR-ОБЕСШУМЛИВАНИЕ-03</a></td></tr><tr id="art-sar-09" data-search="sar-артефакт-09 многовременной обесшумленный куб rabasar xarray.dataset (float32)"><td><span class="badge art">SAR-АРТЕФАКТ-09</span></td><td><b>Многовременной обесшумленный куб RABASAR</b><br><span class="reg-sub">Оценка γ̂⁰_VV и γ̂⁰_VH после очистки отношения τ_t = w_t/s с сохранением линейного среднего и локальной защитой от размывания свежих гарей.</span></td><td><code>xarray.Dataset (float32)</code></td><td class="badge-cell"><a class="badge mod" href="#mod-sar-obes-02">SAR-ОБЕСШУМЛИВАНИЕ-02</a></td><td class="badge-cell"><a class="badge mod" href="#mod-sar-obes-03">SAR-ОБЕСШУМЛИВАНИЕ-03</a></td></tr><tr id="art-sar-10" data-search="sar-артефакт-10 унифицированный обесшумленный куб sar с дисперсией zarr v3 + zstd"><td><span class="badge art">SAR-АРТЕФАКТ-10</span></td><td><b>Унифицированный обесшумленный куб SAR с дисперсией</b><br><span class="reg-sub">Итоговый выход обесшумливания трека: gamma0_vv, gamma0_vh, log_vv, log_vh, sigma_ln, enl_eff и обновлённая маска qa_s1.</span></td><td><code>Zarr v3 + Zstd</code></td><td class="badge-cell"><a class="badge mod" href="#mod-sar-obes-03">SAR-ОБЕСШУМЛИВАНИЕ-03</a></td><td class="badge-cell"><a class="badge mod" href="#mod-sar-det-01">SAR-ДЕТЕКЦИЯ-01</a> <a class="badge mod" href="#mod-sar-kal-01">SAR-КАЛИБРОВКА-01</a></td></tr><tr id="art-sar-11" data-search="sar-артефакт-11 карта остатка r = i/î и отчёт судьи 1 / судьи 2 json / csv / webp"><td><span class="badge art">SAR-АРТЕФАКТ-11</span></td><td><b>Карта остатка r = I/Î и отчёт Судьи 1 / Судьи 2</b><br><span class="reg-sub">Диагностические слои остатка в дБ (палитра RdBu_r ±6 дБ) и вектор 17+ метрик по VV и VH с вердиктом Судьи 1, скором S₁ и лог-риском Судьи 2.</span></td><td><code>JSON / CSV / WebP</code></td><td class="badge-cell"><a class="badge mod" href="#mod-sar-kal-01">SAR-КАЛИБРОВКА-01</a></td><td class="badge-cell"><a class="badge mod" href="#mod-sar-ork-01">SAR-ОРКЕСТРАТОР-01</a></td></tr><tr id="art-sar-12" data-search="sar-артефакт-12 карта всепогодных аномалий и гарей 30 м zarr v3 (30 м utm)"><td><span class="badge art">SAR-АРТЕФАКТ-12</span></td><td><b>Карта всепогодных аномалий и гарей 30 м</b><br><span class="reg-sub">Объединённый по ASC + DESC слой лог-аномалий ΔVH, Δ(VH/VV) и связных контуров нарушений ≥ 20 пикс. (1.8 га) для передачи в оптический детектор.</span></td><td><code>Zarr v3 (30 м UTM)</code></td><td class="badge-cell"><a class="badge mod" href="#mod-sar-det-01">SAR-ДЕТЕКЦИЯ-01</a></td><td class="badge-cell"><span class="ext-io">ОБЕСШУМЛИВАНИЕ-08 / АРТЕФАКТ-23</span></td></tr><tr id="art-sar-13" data-search="sar-артефакт-13 сводка sar-признаков для геокуба 240 м netcdf / zarr (240 м)"><td><span class="badge art">SAR-АРТЕФАКТ-13</span></td><td><b>Сводка SAR-признаков для Геокуба 240 м</b><br><span class="reg-sub">Агрегированные на эталонную сетку 240 м (EPSG:4326) признаки очищенного обратного рассеяния, дисперсии, доли валидных пикселей и индекса пожарной аномалии.</span></td><td><code>NetCDF / Zarr (240 м)</code></td><td class="badge-cell"><a class="badge mod" href="#mod-sar-det-01">SAR-ДЕТЕКЦИЯ-01</a></td><td class="badge-cell"><span class="ext-io">Геокуб пожароопасности 240 м</span></td></tr><tr id="art-sar-14" data-search="sar-артефакт-14 компактный посезонный архив суперизображений zarr v3 (float16/int16)"><td><span class="badge art">SAR-АРТЕФАКТ-14</span></td><td><b>Компактный посезонный архив суперизображений</b><br><span class="reg-sub">Многолетний архив (s_vv, s_vh, eff_looks, n_frames, valid_mask) по парам (relative_orbit, pheno_phase) объёмом < 1.5 ГБ на тайл 30 м.</span></td><td><code>Zarr v3 (float16/int16)</code></td><td class="badge-cell"><a class="badge mod" href="#mod-sar-arh-01">SAR-АРХИВ-01</a></td><td class="badge-cell"><a class="badge mod" href="#mod-sar-pred-03">SAR-ПРЕДОБРАБОТКА-03</a></td></tr><tr id="art-sar-15" data-search="sar-артефакт-15 веса нейросетей без утечки данных и паспорт обучения pytorch .pth + json"><td><span class="badge art">SAR-АРТЕФАКТ-15</span></td><td><b>Веса нейросетей без утечки данных и паспорт обучения</b><br><span class="reg-sub">Чекпоинты .pth, обученные на 8 географически независимых (> 200 км) реальных стеках S1 RTC, плюс манифест происхождения и контрольные суммы.</span></td><td><code>PyTorch .pth + JSON</code></td><td class="badge-cell"><a class="badge mod" href="#mod-sar-kal-02">SAR-КАЛИБРОВКА-02</a></td><td class="badge-cell"><a class="badge mod" href="#mod-sar-obes-01">SAR-ОБЕСШУМЛИВАНИЕ-01</a> <a class="badge mod" href="#mod-sar-obes-02">SAR-ОБЕСШУМЛИВАНИЕ-02</a></td></tr><tr id="art-sar-16" data-search="sar-артефакт-16 сводные таблицы бенчмарка и журнал происхождения json / csv / xlsx"><td><span class="badge art">SAR-АРТЕФАКТ-16</span></td><td><b>Сводные таблицы бенчмарка и журнал происхождения</b><br><span class="reg-sub">JSON/CSV/Excel результаты 49 методов на 8 единоорбитных сценах с eval_provenance.json (коммит, схема, single_orbit, rho_s_mode).</span></td><td><code>JSON / CSV / XLSX</code></td><td class="badge-cell"><a class="badge mod" href="#mod-sar-kal-01">SAR-КАЛИБРОВКА-01</a></td><td class="badge-cell"><a class="badge mod" href="#mod-sar-ork-01">SAR-ОРКЕСТРАТОР-01</a></td></tr></tbody>
+</table></div>
+</section>
+</section>
+
+
+<section id="how-to-read" class="level1">
+<h1>Как читать этот документ</h1>
+<p>Документ фиксирует физическую модель, математику обесшумливания, систему оценки без ground truth, результаты проверки 49 алгоритмов на 8 единоорбитных полигонах и требования к интеграции SAR-контура в общий пайплайн проекта. Все числа в таблицах и на графиках выгружены напрямую из артефактов репозитория <code>SAR</code> (коммит <code>963f90a</code>, схема <code>2026-12-20-single-orbit-v2</code>, дата сборки <code>2026-12-21T11:58:37</code>).</p>
+
+<table>
+<thead><tr><th>Роль читателя</th><th>С чего начать</th><th>Куда идти дальше</th></tr></thead>
+<tbody>
+<tr><td>Разработчик модулей</td><td><a href="#registry-glossary">Глоссарий</a> и <a href="#part-1">Часть 1 (S1-P0)</a></td><td><a href="#s1-d2">Односнимочный режим</a>, <a href="#s1-d3">RABASAR</a>, <a href="#part-4">Упаковка в pipeline_core</a></td></tr>
+<tr><td>Исследователь алгоритмов</td><td><a href="#u3">Модель спекла</a> и <a href="#u4">Ошибки метрик</a></td><td><a href="#s1-d1">Судья 1 и Судья 2</a>, <a href="#s1-d6">Обучение без утечки</a>, <a href="#s1-d7">Результаты 49 методов</a></td></tr>
+<tr><td>Архитектор пайплайна</td><td><a href="#u5">Сквозные решения</a> и <a href="#s1-d5">Маршрутизатор и фьюжн</a></td><td><a href="#s1">Стыковка с оптикой P0/P1</a>, <a href="#part-3">Карта бэклога Data</a></td></tr>
+</tbody>
+</table>
+
+<h3>Метки у чисел</h3>
+<p>Каждое числовое значение в спецификации отнесено к одному из четырёх классов, чтобы отделять математику модели от произвольного подбора.</p>
+<table>
+<thead><tr><th>Метка</th><th>Смысл</th><th>Пример</th></tr></thead>
+<tbody>
+<tr><td><b>[Ф]</b></td><td>Следует из математики модели шума и не зависит от площадки.</td><td>Дисперсия логарифма гамма-спекла равна \(\psi_1(L)\).</td></tr>
+<tr><td><b>[Э]</b></td><td>Измеряется программно по данным самой сцены до фильтрации.</td><td>Число взглядов \(\hat L\), автокорреляция спекла \(\hat\rho_S(1)\).</td></tr>
+<tr><td><b>[С]</b></td><td>Инженерное соглашение или допустимый риск, чувствительность к которому проверяется.</td><td>Порог смещения Судьи 1 (\(0.50\) дБ), коридор \(\Delta\rho \in [-0.15, +0.10]\), минимальная площадь гари (\(1.8\) га).</td></tr>
+<tr><td><b>[ПК]</b></td><td>Константа из литературы без строгого вывода; подлежит замене на [Ф] или [Э].</td><td>Справочное \(L = 4.4\) вместо измеренного \(\hat L\), нулевая цель для Moran's I.</td></tr>
+</tbody>
+</table>
+
+<h3>Главное на одной странице</h3>
+<ul>
+<li>Оптика в Приморье закрыта облаками большую часть лета (до 75% пролётов), из-за чего в 35-суточных окнах подтверждения нарушений доля пустых окон доходит до 18–41%. Всепогодный SAR закрывает эти провалы с шагом 6–12 суток на одну орбиту и 3–6 суток при раздельном ведении восходящей и нисходящей орбит.</li>
+<li>Смешение разных относительных орбит разрушает геометрию склонов даже после RTC-коррекции. На 6 из 8 исходных полигонов смешение роняло межсезонную лог-корреляцию до 0.15–0.33, а фиксация одной орбиты подняла её до 0.57–0.88 и вернула физическое число взглядов (4.76–6.15 на шести полигонах).</li>
+<li>Классические метрики не ранжируют денойзеры. В контрольном эксперименте E4 согласие с истинной ошибкой по Кендаллу у ENL (+0.1282), EPI (−0.2308) и модуля Moran's I (−0.5128) отсутствует или обратно знаку, а логарифмический риск Судьи 2 по второй дате той же орбиты совпадает с истинной ошибкой почти точно (+0.9744, \(p = 4.18 \times 10^-9\)).</li>
+<li>Пространственная автокорреляция спекла в продуктах Sentinel-1 RTC высокая (0.650–0.719 по 8 полигонам), поэтому цель для автокорреляции остатка нельзя приравнивать к нулю. Остаток обязан наследовать измеренную корреляцию спекла \(\hat\rho_S(1)\) текущей сцены.</li>
+<li>При наличии временного ряда одной орбиты лучший баланс качества остатка, нулевого смещения и сохранения контуров даёт многовременной <code>rabasar_dl</code> (8/8 PASS, \(S_1 = 0.689\), Bias −0.003 дБ, J2 VV 51.10%, J2 VH 49.15%, EPI 0.723).</li>
+<li>В односнимочном режиме без временных рядов (\(M = 1\)) после переобучения 11 нейросетей на 8 географически изолированных (&gt; 200 км) реальных стеках Sentinel-1 лидируют <code>cascade_ftv_resnet</code> по риску J2 (8/8 PASS, VV 50.77%, VH 47.95%), <code>rpn_trigamma</code> по чистоте остатка (8/8 PASS, \(S_1 = 0.669\), Bias −0.112 дБ) и <code>yolo26_n</code> по скорости при резких контурах (57.2 мс, EPI 0.720, 7/8 PASS). Без GPU опорными остаются <code>cf_nls_yj</code>, <code>SD-Nagao</code> и <code>TAU-P</code>.</li>
+<li>Внутри одного сезона RABASAR долго выходит на рабочий режим: при шаге 12 суток строго сезонное окно держит полные обороты \(M \ge 8\) лишь малую часть года (24.7–25.1%). Подключение архива прошлого года с патчевой GLR-защитой от гарей поднимает покрытие до 77.0–85.5% на одном спутнике S1A и до 96.7% на паре S1A + S1C, а лёгкая предочистка суперизображения <code>loo_light</code> на старте \(M = 2\) снижает ошибку VH с 21.57% до 16.92% и поднимает ENL с 16.37 до 28.47.</li>
+</ul>
+</section>
+
+
+<section id="part-u" class="level1">
+<h1>Часть 0. Учебное введение: физика SAR, спекл и почему классические метрики врут</h1>
+
+<section id="u1" class="level2">
+<h2>У.1 Задача целиком: зачем SAR в контуре мониторинга леса</h2>
+<div class="opener"><div class="op-title">Проблема → цель → путь</div><div class="pgw-grid"><div class="pgw-card"><div class="pgw-h">Проблема</div><p>Оптические спутники не видят поверхность сквозь летние муссонные облака, морские туманы и дым лесных пожаров.</p></div><div class="pgw-card"><div class="pgw-h">Что хотим</div><p>Получить всепогодный поток очищенных радиолокационных наблюдений γ⁰ с контролируемой дисперсией и детекцией гарей без задержек.</p></div><div class="pgw-card"><div class="pgw-h">Как придём</div><ol class="pgw-steps"><li>изолировать орбитальные треки и замаскировать тени рельефа</li><li>измерить паспорт шума самой сцены</li><li>разделить многовременную и односнимочную ветки очистки</li><li>передать очищенные аномалии в оптический контур и Геокуб 240 м</li></ol></div></div><p>В оптическом техническом задании количественно зафиксированы три структурных ограничения оптики над югом Приморья. Летние облака и туманы закрывают до 75% пролётов Sentinel-2 и Landsat. В 35-суточном окне подтверждения рубки или пожара в среднем остаётся 2.5 пригодных даты, причём 18% окон полностью пусты при трёх спутниках и 38–41% при одном. Вне летнего плато весенние низовые палы и зимние рубки вообще не попадают во внутрисезонный оптический детектор и выявляются с задержкой 1–12 месяцев.</p></div>
+<p>Радиолокатор Sentinel-1 работает в C-диапазоне на длине волны 5.6 см (5.405 ГГц), поэтому облачность, туман и плотный дым для него прозрачны. Один спутник на одной относительной орбите проходит над точкой раз в 12 суток (6 суток при паре S1A + S1C). Если вести восходящую и нисходящую орбиты раздельно и объединять итоговые аномалии, эффективный шаг мониторинга сжимается до 3–6 суток круглый год.</p>
+<p>Рабочим продуктом выбран детектированный Sentinel-1 IW GRD с радиометрической коррекцией рельефа RTC \(\gamma^0\) в двух поляризациях (VV и VH). Комплексный продукт SLC и интерферометрическая когерентность InSAR осознанно оставлены вне оперативного контура пожаров по трём физическим и ресурсным причинам:</p>
+<ul>
+<li>Один кадр SLC занимает 4–8 ГБ вместо 0.1–0.4 ГБ у тайла COG RTC, требует дебёрстинга TOPSAR и субпиксельной ко-регистрации точнее 0.001 пикселя по азимуту.</li>
+<li>Прецизионные орбиты POEORB публикуются с задержкой 20 суток, что делает оперативное отслеживание пожаров невозможным, а пространственное окно оценки когерентности не меньше 5×20 пикселей роняет разрешение до 60–100 м.</li>
+<li>В сомкнутом лесу C-диапазон рассеивается на листьях и мелких ветках, которые движутся от ветра. За 6–12 суток фоновая когерентность живого леса падает до пола шума (0.15–0.25), поэтому разделять гарь и ветер по когерентности ненадёжно. Амплитудный спад кросс-поляризации \(\Delta\text{VH}\) на −2…−4 дБ и спад отношения \(\text{VH}/\text{VV}\) напрямую измеряют потерю объёмной биомассы крон и работают без задержек орбит.</li>
+</ul>
+</section>
+
+<section id="u2" class="level2">
+<h2>У.2 Физика Sentinel-1 IW GRD RTC: поляризации, рельеф и орбиты</h2>
+<p>Спутник излучает вертикально поляризованный импульс и принимает два обратных канала: согласованный VV (чувствителен к шероховатости почвы, водной ряби, двойному отражению от стен и стволов) и перекрёстный VH (формируется многократным объёмным рассеянием внутри крон). Потеря листвы и веток при пожаре или рубке сильнее всего роняет именно VH и кросс-поляризационное отношение \(\text{VH}/\text{VV}\).</p>
+<p>Радиометрическая коррекция рельефа RTC переводит сечение обратного рассеяния в \(\gamma^0\) с учётом площади освещённого склона по цифровой модели рельефа. При этом две геометрические ошибки RTC не исправляет, потому что полезный сигнал там физически потерян:</p>
+<ul>
+<li>В радиолокационной тени (<code>shadow</code>) луч закрыт гребнем, и пиксель содержит только тепловой шум приёмника на уровне около −22 дБ.</li>
+<li>В зоне наложения (<code>layover</code>) вершина крутого склона приходит к радару раньше подножия, сигналы складываются в один элемент дальности и создают искусственный всплеск яркости до +10 дБ.</li>
+</ul>
+<p>Смешение восходящих (ASC) и нисходящих (DESC) орбит в одном временном ряду или суперизображении недопустимо даже после RTC. Восходящая орбита смотрит справа на восток около 18:00 местного времени, нисходящая — на запад около 06:00. Разворот азимута почти на 180° меняет местами освещённые и теневые склоны, а разница времени суток даёт сдвиг влажности и росы на ±1.0–2.5 дБ. На сопках и опушках это порождает ложные скачки ±3–6 дБ той же амплитуды, что и реальная гарь. При проверке исходного кэша проекта смешение орбит на 6 из 8 полигонов уронило межсезонную корреляцию до 0.15–0.33, а переход к строгой изоляции треков восстановил её до 0.57–0.88.</p>
+<figure class="diagram" id="diag-orbit-physics">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 290" width="100%">
+<style>
+  .bg { fill: #ffffff; }
+  .box { fill: #fbfaf7; stroke: #4a5159; stroke-width: 1.5; rx: 7; }
+  .b1 { fill: #eef6f1; stroke: #1d6b4f; stroke-width: 2; rx: 7; }
+  .b2 { fill: #edf4fb; stroke: #2b6cb0; stroke-width: 2; rx: 7; }
+  .b3 { fill: #fdf6e7; stroke: #b7791f; stroke-width: 2; rx: 7; }
+  .b4 { fill: #f4effb; stroke: #6b46c1; stroke-width: 2; rx: 7; }
+  .b5 { fill: #fdeeee; stroke: #c53030; stroke-width: 2; rx: 7; }
+  .grp { fill: #f7f6f2; stroke: #c5c0b5; stroke-width: 1.2; stroke-dasharray: 5 4; rx: 9; }
+  text { font-family: "Segoe UI", system-ui, Arial, sans-serif; fill: #1f2328; }
+  .t-h { font-size: 13px; font-weight: 700; }
+  .t-s { font-size: 11px; fill: #4a5159; }
+  .t-g { font-size: 11.5px; font-weight: 700; fill: #1d6b4f; text-transform: uppercase; letter-spacing: 0.4px; }
+  .t-b { font-size: 10.5px; font-weight: 700; font-family: Consolas, Menlo, monospace; fill: #1d6b4f; }
+  .t-a { font-size: 10.5px; font-weight: 700; font-family: Consolas, Menlo, monospace; fill: #9c6210; }
+  .ar { fill: none; stroke: #4a5159; stroke-width: 1.7; marker-end: url(#arr); }
+  .ar1 { fill: none; stroke: #1d6b4f; stroke-width: 1.9; marker-end: url(#arr1); }
+  .ar5 { fill: none; stroke: #c53030; stroke-width: 1.7; stroke-dasharray: 5 3; marker-end: url(#arr5); }
+</style>
+<defs>
+  <marker id="arr" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#4a5159"/></marker>
+  <marker id="arr1" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#1d6b4f"/></marker>
+  <marker id="arr5" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#c53030"/></marker>
+</defs>
+
+<rect class="bg" x="0" y="0" width="920" height="290"/>
+<rect class="b2" x="18" y="24" width="210" height="96"/>
+<text class="t-h" x="30" y="48">Трек ASC (орбита A)</text>
+<text class="t-s" x="30" y="68">Взгляд на восток (~18:00)</text>
+<text class="t-s" x="30" y="86">Свой стек s_ASC(p)</text>
+<text class="t-s" x="30" y="104">Маска shadow_ASC</text>
+
+<rect class="b4" x="18" y="164" width="210" height="96"/>
+<text class="t-h" x="30" y="188">Трек DESC (орбита D)</text>
+<text class="t-s" x="30" y="208">Взгляд на запад (~06:00)</text>
+<text class="t-s" x="30" y="226">Свой стек s_DESC(p)</text>
+<text class="t-s" x="30" y="244">Маска shadow_DESC</text>
+
+<rect class="b1" x="274" y="24" width="230" height="96"/>
+<text class="t-h" x="286" y="48">Обесшумливание ASC</text>
+<text class="t-s" x="286" y="68">RABASAR / 1d строго внутри A</text>
+<text class="t-s" x="286" y="86">Аномалия Δγ⁰_ASC = ln(γ̂/γ̂_base)</text>
+<text class="t-s" x="286" y="104">Вес w_ASC = 0 на layover/shadow</text>
+
+<rect class="b1" x="274" y="164" width="230" height="96"/>
+<text class="t-h" x="286" y="188">Обесшумливание DESC</text>
+<text class="t-s" x="286" y="208">RABASAR / 1d строго внутри D</text>
+<text class="t-s" x="286" y="226">Аномалия Δγ⁰_DESC = ln(γ̂/γ̂_base)</text>
+<text class="t-s" x="286" y="244">Вес w_DESC = 0 на layover/shadow</text>
+
+<rect class="b3" x="556" y="82" width="346" height="122"/>
+<text class="t-h" x="570" y="108">Фьюжн на уровне аномалий (не амплитуд)</text>
+<text class="t-s" x="570" y="130">Δγ⁰_fused = (w_A·Δγ⁰_A + w_D·Δγ⁰_D) / (w_A + w_D)</text>
+<text class="t-s" x="570" y="150">• Тень на ASC открыта на DESC (и наоборот)</text>
+<text class="t-s" x="570" y="168">• Шаг мониторинга 3–6 сут вместо 6–12 сут</text>
+<text class="t-s" x="570" y="186">• Ноль ложных скачков ±3–6 дБ от смены азимута</text>
+
+<path class="ar1" d="M 228 72 L 274 72"/>
+<path class="ar1" d="M 228 212 L 274 212"/>
+<path class="ar1" d="M 504 72 L 530 72 L 530 124 L 556 124"/>
+<path class="ar1" d="M 504 212 L 530 212 L 530 162 L 556 162"/>
+</svg>
+<figcaption>Раздельное ведение орбитальных треков при обесшумливании и объединение ASC + DESC на уровне лог-аномалий с маскированием теней.</figcaption>
+</figure>
+<p class="know"><b>Геометрический плюс раздельного фьюжна.</b> Склон, закрытый тенью на восходящем витке, открыт на нисходящем. Раздельная очистка по трекам и объединение лог-аномалий с весом <code>~layover_shadow</code> одновременно убирает геометрические артефакты и закрывает слепые склоны в горных районах Приморья.</p>
+</section>
+
+<section id="u3" class="level2">
+<h2>У.3 Модель спекла Гудмана, логарифмическое смещение и корреляция</h2>
+<p>Спекл возникает из-за когерентной интерференции волн от множества случайных рассеивателей внутри одной ячейки разрешения. В линейной мощности интенсивности шум мультипликативен: яркий участок шумит сильнее тёмного в той же пропорции.</p>
+\[
+I(x) = R(x) \cdot S(x), \qquad S \sim \operatorname{Gamma}(L, L), \qquad \mathbb{E}[S] = 1, \qquad \operatorname{Var}(S) = \frac{1}{L} \quad [\text{Ф}].
+\]
+<p>Здесь \(I\) — наблюдаемая линейная мощность, \(R \ge 0\) — истинная отражательная способность, \(S\) — случайный множитель спекла, \(L\) — число независимых взглядов. Для диагностики фильтрации используется отношение (остаток) \(r(x) = I(x) / \hat I(x)\). При точной оценке \(\hat I = R\) остаток совпадает с чистым спеклом \(r = S\) и не содержит контуров дорог, просек или берегов.</p>
+<figure><img src="figures/fig01_ratio_and_speckle_physics.png" alt="Рис. 1. Реальный фрагмент полигона forest (орбита 65 DESC, 240×240 пикс.): исходный снимок VV, многовременная очистка с локальной нормировкой, остаток без структуры и остаток пересглаживающего Boxcar 21×21 с явной утечкой границ." /><figcaption>Рис. 1. Реальный фрагмент полигона forest (орбита 65 DESC, 240×240 пикс.): исходный снимок VV, многовременная очистка с локальной нормировкой, остаток без структуры и остаток пересглаживающего Boxcar 21×21 с явной утечкой границ.</figcaption></figure>
+
+<p>Логарифм гамма-спекла \(\eta = \ln S\) подчиняется распределению Фишера–Типпетта с точными моментами [Ф]:</p>
+\[
+\mathbb{E}[\ln S] = \psi(L) - \ln L < 0, \qquad \operatorname{Var}(\ln S) = \psi_1(L),
+\]
+<p>где \(\psi\) и \(\psi_1\) — дигамма- и тригамма-функции. Из-за вогнутости логарифма усреднять растры или считать MSE напрямую в децибелах запрещено: среднее в дБ систематически занижает истинную яркость на величину \(k(\psi(L) - \ln L)\), где \(k = 10/\ln 10 \approx 4.343\). При \(L = 4.4\) это даёт смещение −0.51 дБ, при \(L = 7\) — −0.26 дБ, а при \(L = 1\) — −2.51 дБ. Вычисления выполняются только в линейной мощности либо с явной поправкой лог-смещения, а децибелы используются только для визуализации и отчётов.</p>
+
+<p>Второе физическое свойство Sentinel-1 IW GRD RTC — сильная пространственная корреляция спекла. Фокусировка с окном Хэмминга, передискретизация шага 10 м при разрешении ~20×22 м и ресамплинг при коррекции рельефа RTC связывают соседние пиксели. На сыром GRD без RTC корреляция соседей составляет 0.32–0.40, а на реальных RTC-полигонах нашего бенчмарка она поднимается до 0.650–0.719 (рис. 2). Значит, белый некоррелированный остаток с индексом Морана около нуля — улика недосглаживания, а не признак качества.</p>
+<figure><img src="figures/fig02_scene_noise_passport.png" alt="Рис. 2. Паспорт шума 8 единоорбитных полигонов Sentinel-1 RTC: измеренное число взглядов L_est против паспортного L=4.4 (слева) и эмпирическая автокорреляция спекла ρ_S(1) против до-RTC уровня 0.38 (справа)." /><figcaption>Рис. 2. Паспорт шума 8 единоорбитных полигонов Sentinel-1 RTC: измеренное число взглядов L_est против паспортного L=4.4 (слева) и эмпирическая автокорреляция спекла ρ_S(1) против до-RTC уровня 0.38 (справа).</figcaption></figure>
+</section>
+
+<section id="u4" class="level2">
+<h2>У.4 Почему стандартные метрики противоречат друг другу и как их обмануть</h2>
+<p>Одиночные метрики из литературы оценивают одну сторону компромисса между подавлением шума и сохранением деталей, поэтому каждая достигает максимума на вырожденном фильтре. Сводный взвешенный балл из таких метрик не устраняет смещение, а прячет его под произвольными весами.</p>
+<table>
+<thead><tr><th>Метрика</th><th>Что измеряет</th><th>Вырожденный оптимум</th><th>Факт из эксперимента E4 (Кендалл \(\tau\) к истине)</th></tr></thead>
+<tbody>
+<tr><td><code>ENL</code></td><td>Гладкость однородного квадрата</td><td>Константное размытие (\(\text{ENL} \to \infty\))</td><td>Отсутствие связи (+0.1282, \(p = 0.590\))</td></tr>
+<tr><td><code>EPI</code> / <code>EPD-ROA</code></td><td>Сохранность перепадов яркости</td><td>Тождественный фильтр \(\hat I = I\) (\(\text{EPI} = 1\))</td><td>Обратная связь (−0.2308, \(p = 0.300\))</td></tr>
+<tr><td><code>|Moran's I|</code> к нулю</td><td>Корреляция остатка относительно 0</td><td>Два минимума: сильное недосглаживание и сильное пересглаживание</td><td>Значимая обратная связь (−0.5128, \(p = 0.015\))</td></tr>
+<tr><td><code>|Var(r) - 1/4.4|</code></td><td>Близость дисперсии остатка к 0.227</td><td>Сдвинута на реальных \(\hat L \ne 4.4\) и зависит от включения центра окна</td><td>Случайное ранжирование (+0.1538, \(p = 0.500\))</td></tr>
+<tr><td><code>SSI</code></td><td>Отношение коэффициента вариации</td><td>Чрезмерное сглаживание</td><td>Отсутствие связи (+0.0769, \(p = 0.740\))</td></tr>
+<tr><td><b>Судья 2 (\(\operatorname{MSE}_{\ln}\))</b></td><td>Несмещённый лог-риск по 2-й дате орбиты</td><td>Не обманывается ни тождеством, ни константой</td><td><b>Прямое совпадение (+0.9744, \(p = 4.18\times 10^{-9}\))</b></td></tr>
+</tbody>
+</table>
+<figure><img src="figures/fig04_metric_paradox_49.png" alt="Рис. 3. Проверка метрик на 48 методах бенчмарка (без взорвавшегося rpca_sparse): ENL и EPI противоречат реальной ошибке Судьи 2, а знаковая невязка автокорреляции Δρ чётко отделяет коридор PASS от недосглаживания и вырождения." /><figcaption>Рис. 3. Проверка метрик на 48 методах бенчмарка (без взорвавшегося rpca_sparse): ENL и EPI противоречат реальной ошибке Судьи 2, а знаковая невязка автокорреляции Δρ чётко отделяет коридор PASS от недосглаживания и вырождения.</figcaption></figure>
+<p>Точечные отражатели (углы зданий, опоры ЛЭП, суда) дополнительно ломают метрики остатка. В такой ячейке доминирует один детерминированный отражатель, спекла почти нет, и корректный фильтр оставляет \(\hat I \approx I\). Для глобальной дисперсии и индекса Морана это выглядит как дефект, поэтому точечные цели нужно находить статистическим тестом до оценки спекла и проверять отдельно на потерю пика.</p>
+</section>
+
+<section id="u5" class="level2">
+<h2>У.5 Сквозные архитектурные решения системы SAR</h2>
+<p>Сквозная архитектура строится вокруг шести ненарушаемых правил. Вычисления ведутся в линейной мощности \(\gamma^0\) без усечения верхних хвостов. Орбитальные треки изолированы до уровня лог-аномалий. Паспорт шума (\(\hat L\), \(\hat\rho_S\)) измеряется по данным сцены, а не берётся из справочника. Качество контролируется двухступенчато: отсев дефектов остатка Судьёй 1 по порогам величины эффекта и ранжирование по несмещённому лог-риску Судьи 2 для VV и VH. Обесшумливание работает через единый маршрутизатор (многовременной RABASAR при \(M \ge 2\) и односнимочный денойзер при \(M = 1\) или GLR-тревоге гари). Все нейросети обучаются строго без географического пересечения с тестовыми полигонами.</p>
+<figure class="diagram" id="diag-sar-arch">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 460" width="100%">
+<style>
+  .bg { fill: #ffffff; }
+  .box { fill: #fbfaf7; stroke: #4a5159; stroke-width: 1.5; rx: 7; }
+  .b1 { fill: #eef6f1; stroke: #1d6b4f; stroke-width: 2; rx: 7; }
+  .b2 { fill: #edf4fb; stroke: #2b6cb0; stroke-width: 2; rx: 7; }
+  .b3 { fill: #fdf6e7; stroke: #b7791f; stroke-width: 2; rx: 7; }
+  .b4 { fill: #f4effb; stroke: #6b46c1; stroke-width: 2; rx: 7; }
+  .b5 { fill: #fdeeee; stroke: #c53030; stroke-width: 2; rx: 7; }
+  .grp { fill: #f7f6f2; stroke: #c5c0b5; stroke-width: 1.2; stroke-dasharray: 5 4; rx: 9; }
+  text { font-family: "Segoe UI", system-ui, Arial, sans-serif; fill: #1f2328; }
+  .t-h { font-size: 13px; font-weight: 700; }
+  .t-s { font-size: 11px; fill: #4a5159; }
+  .t-g { font-size: 11.5px; font-weight: 700; fill: #1d6b4f; text-transform: uppercase; letter-spacing: 0.4px; }
+  .t-b { font-size: 10.5px; font-weight: 700; font-family: Consolas, Menlo, monospace; fill: #1d6b4f; }
+  .t-a { font-size: 10.5px; font-weight: 700; font-family: Consolas, Menlo, monospace; fill: #9c6210; }
+  .ar { fill: none; stroke: #4a5159; stroke-width: 1.7; marker-end: url(#arr); }
+  .ar1 { fill: none; stroke: #1d6b4f; stroke-width: 1.9; marker-end: url(#arr1); }
+  .ar5 { fill: none; stroke: #c53030; stroke-width: 1.7; stroke-dasharray: 5 3; marker-end: url(#arr5); }
+</style>
+<defs>
+  <marker id="arr" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#4a5159"/></marker>
+  <marker id="arr1" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#1d6b4f"/></marker>
+  <marker id="arr5" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#c53030"/></marker>
+</defs>
+
+<rect class="bg" x="0" y="0" width="960" height="460"/>
+<rect class="grp" x="14" y="14" width="215" height="432"/>
+<text class="t-g" x="26" y="34">Общие входы проекта</text>
+<rect class="b3" x="26" y="50" width="190" height="58"/>
+<text class="t-a" x="36" y="70">АРТЕФАКТ-02</text>
+<text class="t-s" x="36" y="88">ЦМР Copernicus GLO-30</text>
+<rect class="b3" x="26" y="122" width="190" height="58"/>
+<text class="t-a" x="36" y="142">АРТЕФАКТ-03 / 04</text>
+<text class="t-s" x="36" y="160">Маска леса 30 м + ERA5-Land</text>
+<rect class="b3" x="26" y="194" width="190" height="58"/>
+<text class="t-a" x="36" y="214">АРТЕФАКТ-17 / 25</text>
+<text class="t-s" x="36" y="232">Фронты вегетации + Архив P1</text>
+<rect class="b3" x="26" y="266" width="190" height="58"/>
+<text class="t-a" x="36" y="286">АРТЕФАКТ-05</text>
+<text class="t-s" x="36" y="304">FIRMS (только буфер/класс)</text>
+<rect class="b2" x="26" y="348" width="190" height="82"/>
+<text class="t-b" x="36" y="368">STAC Sentinel-1 RTC</text>
+<text class="t-s" x="36" y="386">VV, VH (линейная γ⁰)</text>
+<text class="t-s" x="36" y="404">строго по (rel_orbit, state)</text>
+
+<rect class="grp" x="248" y="14" width="335" height="432"/>
+<text class="t-g" x="260" y="34">S1-P0: подготовка и паспорт шума</text>
+<rect class="b1" x="264" y="52" width="302" height="72"/>
+<text class="t-b" x="276" y="72">SAR-ВЫГРУЗКА-01 (s1_loader)</text>
+<text class="t-s" x="276" y="90">Изоляция орбит, nodata ≤ 1e-5,</text>
+<text class="t-s" x="276" y="106">обрезка без интерполяции поверх NaN</text>
+
+<rect class="b1" x="264" y="148" width="302" height="78"/>
+<text class="t-b" x="276" y="168">SAR-ПРЕДОБРАБОТКА-01 (s1_geometry_rtc)</text>
+<text class="t-s" x="276" y="186">Маска layover / radar shadow и θ_loc</text>
+<text class="t-s" x="276" y="202">по ЦМР GLO-30 → qa_s1 (uint16)</text>
+
+<rect class="b1" x="264" y="250" width="302" height="82"/>
+<text class="t-b" x="276" y="270">SAR-ПРЕДОБРАБОТКА-02 (s1_noise_passport)</text>
+<text class="t-s" x="276" y="288">L_est по Beta(L,L) IQR пары дат,</text>
+<text class="t-s" x="276" y="304">эмпирич. ρ_S(1), маска точечных целей</text>
+
+<rect class="b1" x="264" y="356" width="302" height="74"/>
+<text class="t-b" x="276" y="376">SAR-ПРЕДОБРАБОТКА-03 (s1_seasonal_pool)</text>
+<text class="t-s" x="276" y="394">6 физических фаз без календаря,</text>
+<text class="t-s" x="276" y="410">архив t−1 год и отсев заморозков &gt;1.5 дБ</text>
+
+<rect class="grp" x="602" y="14" width="344" height="432"/>
+<text class="t-g" x="614" y="34">S1-P1: обесшумливание, контроль и выход</text>
+<rect class="b2" x="618" y="52" width="312" height="84"/>
+<text class="t-b" x="630" y="72">SAR-ОБЕСШУМЛИВАНИЕ-03 (маршрутизатор)</text>
+<text class="t-s" x="630" y="90">M ≥ 2 без гари → RABASAR (LOO/BWAM/light)</text>
+<text class="t-s" x="630" y="106">M = 1 или GLR-тревога → Single-date (1d)</text>
+<text class="t-s" x="630" y="122">Выход: γ⁰_VV, γ⁰_VH, σ²_ln, L_eff, qa_s1</text>
+
+<rect class="b4" x="618" y="158" width="312" height="76"/>
+<text class="t-b" x="630" y="178">SAR-КАЛИБРОВКА-01 (Судья 1 + Судья 2)</text>
+<text class="t-s" x="630" y="196">Остаток r = I/Î: Bias, Var(ln r), Δρ → S₁</text>
+<text class="t-s" x="630" y="212">Лог-риск MSE_ln по независимой дате орбиты</text>
+
+<rect class="b5" x="618" y="256" width="312" height="78"/>
+<text class="t-b" x="630" y="276">SAR-ДЕТЕКЦИЯ-01 (s1_change_detector)</text>
+<text class="t-s" x="630" y="294">Лог-аномалии ΔVH ≤ −2 дБ, Δ(VH/VV) ≤ −0.8 дБ</text>
+<text class="t-s" x="630" y="310">Слияние ASC + DESC по весу ~layover_shadow</text>
+
+<rect class="b3" x="618" y="356" width="312" height="74"/>
+<text class="t-a" x="630" y="376">SAR-АРТЕФАКТ-13 → Геокуб 240 м</text>
+<text class="t-s" x="630" y="394">События 30 м (≥ 1.8 га) + сводка 240 м</text>
+<text class="t-s" x="630" y="410">и компактный архив сезонов (~16 Б/пикс.)</text>
+
+<path class="ar1" d="M 216 389 L 240 389 L 240 88 L 264 88"/>
+<path class="ar" d="M 216 79 L 234 79 L 234 186 L 264 186"/>
+<path class="ar" d="M 216 151 L 230 151 L 230 382 L 264 382"/>
+<path class="ar" d="M 216 223 L 226 223 L 226 402 L 264 402"/>
+<path class="ar1" d="M 415 124 L 415 148"/>
+<path class="ar1" d="M 415 226 L 415 250"/>
+<path class="ar1" d="M 415 332 L 415 356"/>
+<path class="ar1" d="M 566 393 L 592 393 L 592 94 L 618 94"/>
+<path class="ar1" d="M 774 136 L 774 158"/>
+<path class="ar1" d="M 774 234 L 774 256"/>
+<path class="ar1" d="M 774 334 L 774 356"/>
+</svg>
+<figcaption>Сквозная архитектура SAR-контура от STAC-выгрузки до Геокуба 240 м и стыковки с общими артефактами оптики.</figcaption>
+</figure>
+</section>
+</section>
+
+
+<section id="part-1" class="level1">
+<h1>Часть 1. Подсистема S1-P0: выгрузка, геометрия орбит и паспорт шума сцены</h1>
+
+<section id="s1-m0" class="level2">
+<h2>1. Модуль загрузки Sentinel-1 IW GRD RTC с изоляцией орбит (SAR-ВЫГРУЗКА-01)</h2>
+<div class="io-card"><div class="io-title">Паспорт модуля: входы и выходы</div><div class="io-row"><div class="io-head"><a class="badge mod" href="#mod-sar-vygr-01" title="Модуль загрузки Sentinel-1 IW GRD RTC по орбитальным трекам">SAR-ВЫГРУЗКА-01</a> <b>Модуль загрузки Sentinel-1 IW GRD RTC по орбитальным трекам</b> <span class="io-meta">пакет: <code>s1_loader</code> · требования: <code>ФТ-SAR-M0-1..5, НФТ-SAR-1</code></span></div><div class="io-line"><span class="io-lbl">Принимает на вход:</span> <span class="ext-io">Запрос GeoJSON + интервал UTC</span> <span class="ext-io">STAC Planetary Computer / ESA</span></div><div class="io-line"><span class="io-lbl">Выход:</span> <a class="badge art" href="#art-sar-01" title="Сырые единоорбитные гранулы Sentinel-1 RTC">SAR-АРТЕФАКТ-01</a></div></div></div>
+<div class="opener"><div class="op-title">Проблема → цель → путь</div><div class="pgw-grid"><div class="pgw-card"><div class="pgw-h">Проблема</div><p>Смешение гранул разных относительных орбит или заполнение пустых краёв кадра фиктивными константами разрушает временной ряд до запуска любого фильтра.</p></div><div class="pgw-card"><div class="pgw-h">Что хотим</div><p>Получить для каждого орбитального трека (relative_orbit, orbit_state) чистый стек линейных интенсивностей VV/VH с точным nodata-маркером и полным покрытием окна.</p></div><div class="pgw-card"><div class="pgw-h">Как придём</div><ol class="pgw-steps"><li>отфильтровать STAC-гранулы по полному покрытию bbox</li><li>сгруппировать по паре (relative_orbit, orbit_state)</li><li>прочитать окно COG без скачивания полного тайла</li><li>обрезать к общему пересечению без интерполяции поверх NaN</li></ol></div></div><p>В старой версии загрузчика отсутствие фильтра по sat:relative_orbit привело к смешению орбит на 6 из 8 полигонов, а замена NaN на константы 0.01/0.002 загрязняла маски валидности и статистики спекла. Исправленный загрузчик гарантирует 100% единоорбитность каждого стека (valid_frac = 1.000 на всех 8 полигонах).</p></div>
+<h3>Алгоритм и требования ФТ-SAR-M0</h3>
+<ul>
+<li><code>ФТ-SAR-M0-1</code> — поиск гранул выполняется в коллекции <code>sentinel-1-rtc</code> с обязательным сохранением атрибутов <code>sat:relative_orbit</code>, <code>sat:orbit_state</code>, <code>datetime</code> (UTC) и номинального угла падения.</li>
+<li><code>ФТ-SAR-M0-2</code> — для многовременного стека автоматически выбирается либо явно заданный трек, либо трек с максимальным минимальным покрытием окна по всем запрашиваемым датам. Смешение разных треков в один массив запрещено.</li>
+<li><code>ФТ-SAR-M0-3</code> — значения \(I \le 10^{-5}\) и нечисловые пиксели сохраняются строго как <code>0.0</code> (в <code>float32</code>) и маскируются битом nodata до любого логарифмирования или расчёта статистик. Подстановка <code>0.01</code> или <code>1e-4</code> вместо пустот запрещена.</li>
+<li><code>ФТ-SAR-M0-4</code> — при расхождении размеров окна на ±1 пиксель между датами выполняется обрезка по общему пересечению без билинейного ресамплинга поверх краёв полосы захвата.</li>
+<li><code>ФТ-SAR-M0-5</code> — все сетевые запросы оборачиваются общей функцией повторов <code>pipeline_core</code> (ОБЩ-4) без локальных бесконечных циклов.</li>
+</ul>
+
+<h3>Реестр 8 единоорбитных полигонов бенчмарка (схема 2026-12-20-single-orbit-v2)</h3>
+<table><thead><tr><th>Полигон</th><th>Поверхность</th><th>Размер</th><th>Орбита</th><th>\(\hat L\)</th><th>\(\psi_1(\hat L)\)</th><th>\(\hat\rho_S(1)\)</th><th>ENL входа</th><th>Raw J2 VV / VH</th><th>Даты 4 сезонов (2023)</th></tr></thead><tbody><tr><td><code>benevento</code></td><td>Холмы, сельхозугодья, рощи</td><td>1113×842</td><td><code>22 DESC</code></td><td>5.50</td><td>0.1994</td><td>0.705</td><td>6.41</td><td>50.8% / 46.8%</td><td><code>2023-01-17 / 2023-04-11 / 2023-07-16 / 2023-10-20</code></td></tr><tr><td><code>rome</code></td><td>Плотная городская застройка, река</td><td>1144×875</td><td><code>95 DESC</code></td><td>6.15</td><td>0.1765</td><td>0.708</td><td>4.88</td><td>46.7% / 42.5%</td><td><code>2023-01-10 / 2023-04-16 / 2023-07-21 / 2023-10-13</code></td></tr><tr><td><code>serre_poncon</code></td><td>Водохранилище, горные склоны</td><td>1137×830</td><td><code>88 ASCE</code></td><td>5.01</td><td>0.2208</td><td>0.681</td><td>7.48</td><td>53.3% / 49.9%</td><td><code>2023-01-21 / 2023-04-15 / 2023-07-20 / 2023-10-12</code></td></tr><tr><td><code>forest</code></td><td>Бореальный лес, просеки, гари</td><td>919×657</td><td><code>65 DESC</code></td><td>5.40</td><td>0.2034</td><td>0.684</td><td>6.78</td><td>59.1% / 61.7%</td><td><code>2023-01-20 / 2023-04-14 / 2023-07-19 / 2023-10-11</code></td></tr><tr><td><code>city</code></td><td>Мегаполис, мосты, двойное отражение</td><td>1125×650</td><td><code>65 DESC</code></td><td>4.76</td><td>0.2336</td><td>0.719</td><td>5.08</td><td>80.8% / 54.0%</td><td><code>2023-01-20 / 2023-04-14 / 2023-07-19 / 2023-10-11</code></td></tr><tr><td><code>water</code></td><td>Морская акватория, берег, суда</td><td>1118×1197</td><td><code>14 ASCE</code></td><td>4.98</td><td>0.2224</td><td>0.650</td><td>8.67</td><td>50.2% / 42.7%</td><td><code>2023-01-16 / 2023-04-10 / 2023-07-15 / 2023-10-19</code></td></tr><tr><td><code>desert</code></td><td>Открытый грунт, дюны, низкий рельеф</td><td>1142×808</td><td><code>28 ASCE</code></td><td>2.31</td><td>0.5393</td><td>0.665</td><td>7.52</td><td>90.2% / 88.5%</td><td><code>2023-01-17 / 2023-04-11 / 2023-07-16 / 2023-10-20</code></td></tr><tr><td><code>mountain</code></td><td>Крутые склоны, ледники, тени и layover</td><td>1135×844</td><td><code>50 DESC</code></td><td>2.26</td><td>0.5554</td><td>0.685</td><td>6.95</td><td>76.4% / 110.6%</td><td><code>2023-01-19 / 2023-04-13 / 2023-07-06 / 2023-10-10</code></td></tr></tbody></table>
+
+<details class="deep">
+<summary>Подробнее: проверка отсутствия ограничения диапазона RTC (эксперимент E6)</summary>
+<div class="deep-body">
+<p>Гистограммы реальных растров Sentinel-1 RTC из Planetary Computer подтвердили отсутствие искусственного обрезания хвостов. Минимальная мощность над водной гладью опускается до \(\sim 10^{-5}\), максимальная над металлическими конструкциями городов достигает \(\sim 25.0\) в линейной шкале. Линейные операции и логарифмирование на валидной маске \(I > 10^{-5}\) проходят без клиппинга городских отражателей.</p>
+</div>
+</details>
+</section>
+
+<section id="s1-m1" class="level2">
+<h2>2. Модуль геометрии рельефа, маски layover/shadow и сетки (SAR-ПРЕДОБРАБОТКА-01)</h2>
+<div class="io-card"><div class="io-title">Паспорт модуля: входы и выходы</div><div class="io-row"><div class="io-head"><a class="badge mod" href="#mod-sar-pred-01" title="Модуль геометрии рельефа, маски layover/shadow и приведения сетки">SAR-ПРЕДОБРАБОТКА-01</a> <b>Модуль геометрии рельефа, маски layover/shadow и приведения сетки</b> <span class="io-meta">пакет: <code>s1_geometry_rtc</code> · требования: <code>ФТ-SAR-M1-1..4</code></span></div><div class="io-line"><span class="io-lbl">Принимает на вход:</span> <a class="badge art" href="#art-sar-01">SAR-АРТЕФАКТ-01</a> <span class="ext-io">АРТЕФАКТ-02 ЦМР GLO-30</span></div><div class="io-line"><span class="io-lbl">Выход:</span> <a class="badge art" href="#art-sar-02">SAR-АРТЕФАКТ-02</a> <a class="badge art" href="#art-sar-03">SAR-АРТЕФАКТ-03</a></div></div></div>
+<div class="opener"><div class="op-title">Проблема → цель → путь</div><div class="pgw-grid"><div class="pgw-card"><div class="pgw-h">Проблема</div><p>На крутых склонах сопок Приморья и горных полигонах зоны радиолокационной тени и наложения дают ложные скачки яркости, неотличимые от пожаров.</p></div><div class="pgw-card"><div class="pgw-h">Что хотим</div><p>Построить для каждого орбитального трека битовую маску qa_s1 и растр локального угла падения θ_loc по общей ЦМР проекта.</p></div><div class="pgw-card"><div class="pgw-h">Как придём</div><ol class="pgw-steps"><li>извлечь направление луча радара из метаданных орбиты</li><li>рассчитать локальный угол падения и зоны тени/наложения по ЦМР GLO-30</li><li>записать битовые флаги в uint16-слой qa_s1</li><li>зафиксировать рабочую сетку: 10 м для очистки и 30 м UTM для стыковки с оптикой</li></ol></div></div><p>Обесшумливание выполняется на нативной сетке до агрегации на 30 м или 240 м, чтобы дополнительный ресамплинг не раздувал пространственную корреляцию спекла ещё сильнее.</p></div>
+<h3>Раскладка битовой маски <code>qa_s1</code> (<code>uint16</code>)</h3>
+<table>
+<thead><tr><th>Бит</th><th>Маска</th><th>Имя флага</th><th>Условие установки и влияние на расчёт</th></tr></thead>
+<tbody>
+<tr><td>0</td><td><code>0x0001</code></td><td><code>nodata</code></td><td>Пиксель вне полосы захвата, <code>NaN/Inf</code> или \(I \le 10^{-5}\). Исключается из всех статистик и фильтров.</td></tr>
+<tr><td>1</td><td><code>0x0002</code></td><td><code>layover</code></td><td>Наложение склонов по ЦМР и геометрии луча. Вес при фьюжне ASC + DESC равен 0.</td></tr>
+<tr><td>2</td><td><code>0x0004</code></td><td><code>radar_shadow</code></td><td>Радиолокационная тень по ЦМР. Исключается из детекции гарей и паспорта шума.</td></tr>
+<tr><td>3</td><td><code>0x0008</code></td><td><code>low_snr_nesz</code></td><td>Сигнал близок к шумовому полу приёмника (вода в VH, тени). Предотвращает ложные оценки \(\hat L\).</td></tr>
+<tr><td>4</td><td><code>0x0010</code></td><td><code>point_target</code></td><td>Детерминированный яркий отражатель (из <a class="badge mod" href="#mod-sar-pred-02">SAR-ПРЕДОБРАБОТКА-02</a>). Исключается из метрик спекла.</td></tr>
+<tr><td>5</td><td><code>0x0020</code></td><td><code>weather_outlier</code></td><td>Глобальный погодный провал кадра (заморозок или ливень, \(|\Delta\operatorname{med}(\text{VH})| > 1.5\) дБ). Кадр не попадает в чужие суперизображения.</td></tr>
+<tr><td>6</td><td><code>0x0040</code></td><td><code>glr_change_fallback</code></td><td>Сработал локальный GLR-детектор изменений (гарь/рубка): пиксель обработан односнимочной веткой.</td></tr>
+<tr><td>7</td><td><code>0x0080</code></td><td><code>coldstart_light</code></td><td>Использован режим холодного старта (\(M \in [2, 4]\)) с облегчённой предочисткой суперизображения.</td></tr>
+</tbody>
+</table>
+</section>
+
+<section id="s1-m2" class="level2">
+<h2>3. Модуль паспорта шума сцены и точечных отражателей (SAR-ПРЕДОБРАБОТКА-02)</h2>
+<div class="io-card"><div class="io-title">Паспорт модуля: входы и выходы</div><div class="io-row"><div class="io-head"><a class="badge mod" href="#mod-sar-pred-02" title="Модуль паспорта шума сцены и детекции точечных отражателей">SAR-ПРЕДОБРАБОТКА-02</a> <b>Модуль паспорта шума сцены и детекции точечных отражателей</b> <span class="io-meta">пакет: <code>s1_noise_passport</code> · требования: <code>ФТ-SAR-M2-1..4</code></span></div><div class="io-line"><span class="io-lbl">Принимает на вход:</span> <a class="badge art" href="#art-sar-02">SAR-АРТЕФАКТ-02</a> <a class="badge art" href="#art-sar-03">SAR-АРТЕФАКТ-03</a></div><div class="io-line"><span class="io-lbl">Выход:</span> <a class="badge art" href="#art-sar-04">SAR-АРТЕФАКТ-04</a> <a class="badge art" href="#art-sar-05">SAR-АРТЕФАКТ-05</a></div></div></div>
+<div class="opener"><div class="op-title">Проблема → цель → путь</div><div class="pgw-grid"><div class="pgw-card"><div class="pgw-h">Проблема</div><p>Справочное число взглядов L = 4.4 и до-RTC корреляция 0.38 не совпадают с реальными растрами Sentinel-1 RTC, а оценка L по одному снимку занижается текстурой сцены.</p></div><div class="pgw-card"><div class="pgw-h">Что хотим</div><p>Автоматически измерить для каждой сцены и поляризации несмещённые L_est, ψ₁(L_est), ρ_S(1) и выделить точечные отражатели до запуска денойзера и Судьи 1.</p></div><div class="pgw-card"><div class="pgw-h">Как придём</div><ol class="pgw-steps"><li>оценить L_est по паре дат одной орбиты через точный квантиль Beta(L, L)</li><li>найти топ-8 однородных квадратов 32×32 векторизованными интегральными суммами</li><li>измерить эмпирическую корреляцию спекла ρ_S(1)</li><li>выделить маску точечных отражателей по порогу из L и α</li></ol></div></div><p>Одиночный снимок смешивает дисперсию спекла с дисперсией текстуры рельефа и застройки (в моделировании с истинным L = 7 односнимочная оценка падала до 4.4 в горах и 1.7 в городе). В логарифме отношения двух дат одной орбиты статическая текстура сокращается, и точность оценки восстанавливается (6.9–7.1 при истинном 7.0).</p></div>
+
+<h3>Точная оценка числа взглядов \(\hat L\) по паре дат</h3>
+<p>Для двух независимых кадров одной орбиты при постоянной подстилающей поверхности (\(R_1 = R_2\)) разность логарифмов равна разности лог-спеклов: \(\Delta = \ln I_1 - \ln I_2 = \ln S_1 - \ln S_2\). Отношение \(S_1 / (S_1 + S_2)\) подчиняется распределению \(\operatorname{Beta}(L, L)\) [Ф]. Межквартильный размах \(\operatorname{IQR}(\Delta)\) устойчив к редким изменениям и точечным целям и связан с \(L\) точным уравнением без гауссова приближения 1.34896:</p>
+\[
+\operatorname{IQR}(\ln I_1 - \ln I_2) = 2 \ln\frac{b_{0.75}(L)}{1 - b_{0.75}(L)}, \qquad b_{0.75}(L) = I^{-1}_{0.75}(L, L),
+\]
+<p>где \(I^{-1}_{0.75}(L, L)\) — квантиль уровня 0.75 регуляризованной неполной бета-функции. Численное обращение за 3–5 итераций даёт \(\hat L\) с точностью \(10^{-4}\). Если вторая дата недоступна (режим строго \(M = 1\)), используется резервная ветка: обращение тригамма-функции \(\operatorname{Var}(\ln I) = \psi_1(\hat L)\) на самом однородном валидном квадрате 32×32, найденном через 2D-скользящие суммы (ускорение с 208 мс до менее 5 мс).</p>
+
+<h3>Эмпирическая целевая автокорреляция спекла \(\hat\rho_S(1)\)</h3>
+<p>В коде (<code>filter_registry.py</code>) целевая корреляция оценивается на топ-8 наиболее однородных валидных патчах 32×32 как минимум между односнимочной оценкой и оценкой по разности двух дат:</p>
+\[
+\hat\rho_S(1) = \min\Big(\operatorname{med}_{p \in \mathcal{P}_8} \rho_1(I_{\text{raw}}, p),\; \operatorname{med}_{p \in \mathcal{P}_8} \rho_1(\ln I_1 - \ln I_2, p)\Big) \quad [\text{Э}].
+\]
+<p>Такая конструкция отсекает одновременно статическую текстуру (сокращается в \(\ln I_1 - \ln I_2\)) и крупномасштабные сезонные сдвиги. Проверка на оракуле подтвердила корректность на обоих полюсах: на некоррелированной синтетике \(\hat\rho_S \approx 0.00\), на реальных RTC-полигонах \(\hat\rho_S \in [0.650, 0.719]\), и в обоих случаях идеальный фильтр стабильно получает <code>PASS</code>.</p>
+<p class="know"><b>Почему на desert и mountain оценка L ниже (2.26–2.31).</b> На этих полигонах между весенней и летней датами менялась геометрия снежного покрова в высокогорье и шероховатость песка/влажности в пустыне, что расширило IQR пары дат. Это физический сигнал нестационарности пары, а не ошибка формулы Beta(L, L); на шести стабильных полигонах (<code>benevento</code>, <code>rome</code>, <code>serre_poncon</code>, <code>forest</code>, <code>city</code>, <code>water</code>) оценка держится в коридоре 4.76–6.15.</p>
+</section>
+</section>
+
+
+<section id="part-2" class="level1">
+<h1>Часть 2. Подсистема S1-P1: обесшумливание SAR и контроль качества</h1>
+
+<section id="s1-d1" class="level2">
+<h2>Глава 1. Система контроля качества без эталона: Судья 1 и Судья 2 (SAR-КАЛИБРОВКА-01)</h2>
+<div class="io-card"><div class="io-title">Паспорт модуля: входы и выходы</div><div class="io-row"><div class="io-head"><a class="badge mod" href="#mod-sar-kal-01" title="Модуль контроля качества без эталона (Судья 1 и Судья 2)">SAR-КАЛИБРОВКА-01</a> <b>Модуль контроля качества без эталона (Судья 1 и Судья 2)</b> <span class="io-meta">пакет: <code>s1_quality_eval</code> · требования: <code>ФТ-SAR-D1-1..5</code></span></div><div class="io-line"><span class="io-lbl">Принимает на вход:</span> <a class="badge art" href="#art-sar-02">SAR-АРТЕФАКТ-02</a> <a class="badge art" href="#art-sar-10">SAR-АРТЕФАКТ-10</a> <a class="badge art" href="#art-sar-04">SAR-АРТЕФАКТ-04</a></div><div class="io-line"><span class="io-lbl">Выход:</span> <a class="badge art" href="#art-sar-11">SAR-АРТЕФАКТ-11</a> <a class="badge art" href="#art-sar-16">SAR-АРТЕФАКТ-16</a></div></div></div>
+<div class="opener"><div class="op-title">Проблема → цель → путь</div><div class="pgw-grid"><div class="pgw-card"><div class="pgw-h">Проблема</div><p>На реальных космических снимках чистого эталона R не существует, а классические p-value тесты согласия на миллионе пикселей отвергают даже идеальный оракул.</p></div><div class="pgw-card"><div class="pgw-h">Что хотим</div><p>Разделить контроль качества на две независимые ступени: диагностику дефектов остатка по величине эффекта (Судья 1) и несмещённую оценку полной ошибки по независимой дате орбиты (Судья 2).</p></div><div class="pgw-card"><div class="pgw-h">Как придём</div><ol class="pgw-steps"><li>проверить выход на NaN, взрыв остатка и радиометрическое смещение</li><li>проверить коридор дисперсии Var(ln r) и знаковой невязки Δρ</li><li>вычислить непрерывный скор S₁ ∈ [0, 1]</li><li>ранжировать прошедшие методы по лог-риску Судьи 2 в VV и VH</li></ol></div></div><p>В эксперименте E4 при объёме выборки N = 65 536 доверительный интервал среднего остатка сузился до ±0.0022. Систематический сдвиг всего 0.003 дБ (0.07% мощности) давал p < 10⁻⁶ и формально браковал оракул. Поэтому p-value тесты в Судье 1 заменены на физически осмысленные пороги величины эффекта.</p></div>
+
+<h3>Судья 1: приоритет вердиктов и непрерывный скор \(S_1\)</h3>
+<p>Для валидной маски входных пикселей (\(I > 10^{-5}\)) вычисляется отношение \(r = I_{\text{raw}} / \hat I\), смещение \(\text{Bias}_r = 10\log_{10}(\bar r)\), дисперсия \(\operatorname{Var}(\ln r)\) и изотропная 1-лаговая невязка автокорреляции \(\Delta\rho = \tfrac{1}{2}(\rho_r(0,1) + \rho_r(1,0)) - \hat\rho_S(1)\). Проверки исполняются в строгом порядке приоритета (иначе сломанный фильтр с −26 дБ может замаскироваться под другой статус):</p>
+<ol>
+<li>Доля невалидных значений на выходе (<code>NaN</code>, <code>Inf</code> или \(\hat I \le 0\)) превышает 5% [С] → <code>NAN_OUTPUT</code> (\(S_1 = 0\)).</li>
+<li>\(\operatorname{Var}(r) > 100\) или \(\bar r > 5\) или \(\operatorname{Var}(\ln r) > 5\psi_1(\hat L)\) [С] → <code>RATIO_EXPLODE</code>.</li>
+<li>\(|\text{Bias}_r| > 0.50\) дБ [С] → <code>BIAS_FAIL</code>.</li>
+<li>\(\operatorname{Var}(\ln r) < 0.10\,\psi_1(\hat L)\) [С] → <code>IDENTITY_DEGEN</code> (фильтр почти не тронул вход).</li>
+<li>\(\Delta\rho < -0.15\) [С] → <code>UNDER_SMOOTH</code> (коррелированные пятна спекла остались в результате).</li>
+<li>\(\Delta\rho > +0.10\) или \(\operatorname{Var}(\ln r) > 2.0\,\psi_1(\hat L)\) [С] → <code>OVER_SMOOTH</code> (контуры утекли в остаток).</li>
+<li>Все условия пройдены → <code>PASS</code>.</li>
+</ol>
+<p>Непрерывный скор \(S_1 \in [0, 1]\) суммирует нормированные отклонения до границ допуска (на идеальном фильтре \(S_1 \to 1\), при выходе одной метрики ровно на границу допуска \(S_1 = 0.5\)):</p>
+\[
+S_1 = \frac{1}{1 + \sqrt{e_{\text{bias}}^2 + e_{\rho}^2 + e_{\text{var}}^2 + e_{\text{expl}}^2}}, \qquad
+e_{\text{bias}} = \frac{|\text{Bias}_r|}{0.50}, \quad
+e_{\rho} = \begin{cases} \Delta\rho / 0.10, & \Delta\rho \ge 0, \\ |\Delta\rho| / 0.15, & \Delta\rho < 0, \end{cases}
+\]
+\[
+e_{\text{var}} = \frac{\left|\ln\max\!\big(\operatorname{Var}(\ln r)/\psi_1(\hat L),\, 10^{-6}\big)\right|}{\ln 10}, \qquad
+e_{\text{expl}} = \max\!\left(0,\; \frac{\operatorname{Var}(r)-10}{90},\; \frac{\bar r - 1.5}{3.5}\right).
+\]
+
+<h3>Судья 2: несмещённый логарифмический риск без ground truth</h3>
+<p>Пусть \(I_2\) — независимая дата того же полигона строго на той же относительной орбите (holdout-дата, не участвующая в фильтрации \(\hat I\)). Тогда спекл \(S_2\) независим от ошибки оценки \(\ln \hat I - \ln R\), и из квадрата лог-разности вычитается известная из \(\hat L\) дисперсия спекла [Ф]:</p>
+\[
+\operatorname{MSE}_{\ln}(\hat I) = \mathbb{E}\Big[\big(\ln I_2 - \ln \hat I - (\psi(\hat L) - \ln \hat L)\big)^2\Big] - \psi_1(\hat L),
+\qquad
+\operatorname{RMSE}(\%) = 100\sqrt{\max(\operatorname{MSE}_{\ln},\, 0)}.
+\]
+<p>Эксперимент E2 доказал, почему линейный аналог \(\mathbb{E}[(I_2 - \hat I)^2] - \mathbb{E}[I_2^2]/L\) непригоден на реальных сериях: межсезонный сдвиг влажности на 2.5–4.0 дБ полностью инвертировал рейтинг линейного риска (\(\tau = -0.9444\), \(p = 0.0028\)). Логарифмический риск инвариантен к мультипликативному сдвигу амплитуды (\(\tau = +0.8667\) на паре одного витка, \(\tau = +0.9744\) против истинной ошибки в E4). Судья 2 считается отдельно по VV и по VH, чтобы ловить перетекание границ VV→VH и потерю кросс-поляризации.</p>
+<figure class="diagram" id="diag-judge1-tree">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 940 330" width="100%">
+<style>
+  .bg { fill: #ffffff; }
+  .box { fill: #fbfaf7; stroke: #4a5159; stroke-width: 1.5; rx: 7; }
+  .b1 { fill: #eef6f1; stroke: #1d6b4f; stroke-width: 2; rx: 7; }
+  .b2 { fill: #edf4fb; stroke: #2b6cb0; stroke-width: 2; rx: 7; }
+  .b3 { fill: #fdf6e7; stroke: #b7791f; stroke-width: 2; rx: 7; }
+  .b4 { fill: #f4effb; stroke: #6b46c1; stroke-width: 2; rx: 7; }
+  .b5 { fill: #fdeeee; stroke: #c53030; stroke-width: 2; rx: 7; }
+  .grp { fill: #f7f6f2; stroke: #c5c0b5; stroke-width: 1.2; stroke-dasharray: 5 4; rx: 9; }
+  text { font-family: "Segoe UI", system-ui, Arial, sans-serif; fill: #1f2328; }
+  .t-h { font-size: 13px; font-weight: 700; }
+  .t-s { font-size: 11px; fill: #4a5159; }
+  .t-g { font-size: 11.5px; font-weight: 700; fill: #1d6b4f; text-transform: uppercase; letter-spacing: 0.4px; }
+  .t-b { font-size: 10.5px; font-weight: 700; font-family: Consolas, Menlo, monospace; fill: #1d6b4f; }
+  .t-a { font-size: 10.5px; font-weight: 700; font-family: Consolas, Menlo, monospace; fill: #9c6210; }
+  .ar { fill: none; stroke: #4a5159; stroke-width: 1.7; marker-end: url(#arr); }
+  .ar1 { fill: none; stroke: #1d6b4f; stroke-width: 1.9; marker-end: url(#arr1); }
+  .ar5 { fill: none; stroke: #c53030; stroke-width: 1.7; stroke-dasharray: 5 3; marker-end: url(#arr5); }
+</style>
+<defs>
+  <marker id="arr" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#4a5159"/></marker>
+  <marker id="arr1" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#1d6b4f"/></marker>
+  <marker id="arr5" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#c53030"/></marker>
+</defs>
+
+<rect class="bg" x="0" y="0" width="940" height="330"/>
+<rect class="b2" x="16" y="24" width="160" height="62"/>
+<text class="t-h" x="28" y="48">Выход Î и вход I</text>
+<text class="t-s" x="28" y="68">Маска I &gt; 1e-5</text>
+
+<rect class="b5" x="210" y="24" width="155" height="62"/>
+<text class="t-h" x="222" y="48">1. Битый выход?</text>
+<text class="t-s" x="222" y="68">NaN/≤0 &gt; 5% → NAN</text>
+
+<rect class="b5" x="398" y="24" width="175" height="62"/>
+<text class="t-h" x="410" y="48">2. Взрыв остатка?</text>
+<text class="t-s" x="410" y="68">Var(r)&gt;100 / &gt;5ψ₁</text>
+
+<rect class="b5" x="606" y="24" width="150" height="62"/>
+<text class="t-h" x="618" y="48">3. Смещение?</text>
+<text class="t-s" x="618" y="68">|Bias| &gt; 0.5 дБ</text>
+
+<rect class="b3" x="786" y="24" width="138" height="62"/>
+<text class="t-h" x="798" y="48">4. Тождество?</text>
+<text class="t-s" x="798" y="68">Var(ln r) &lt; 0.1ψ₁</text>
+
+<rect class="b3" x="210" y="136" width="215" height="68"/>
+<text class="t-h" x="222" y="160">5. Коридор Δρ и Var(ln r)</text>
+<text class="t-s" x="222" y="178">Δρ &lt; −0.15 → UNDER_SMOOTH</text>
+<text class="t-s" x="222" y="194">Δρ &gt; +0.10 или &gt;2ψ₁ → OVER</text>
+
+<rect class="b1" x="476" y="136" width="195" height="68"/>
+<text class="t-h" x="488" y="160">6. Вердикт PASS</text>
+<text class="t-s" x="488" y="178">Скор S₁ ∈ (0.5, 1.0]</text>
+<text class="t-s" x="488" y="194">Тир 0 в ранжировании</text>
+
+<rect class="b4" x="716" y="136" width="208" height="68"/>
+<text class="t-h" x="728" y="160">Судья 2 (ранжирование)</text>
+<text class="t-s" x="728" y="178">MSE_ln по 2-й дате орбиты</text>
+<text class="t-s" x="728" y="194">VV и VH независимо</text>
+
+<rect class="box" x="16" y="236" width="908" height="72"/>
+<text class="t-h" x="30" y="260">Итоговый порядок сортировки (benchmark_sorting.py)</text>
+<text class="t-s" x="30" y="280">Тир 0 (PASS) &lt; Тир 1 (MIXED) &lt; Тир 2 (UNDER / OVER / IDENTITY / BIAS) &lt; Тир 3 (RATIO_EXPLODE / NAN_OUTPUT)</text>
+<text class="t-s" x="30" y="297">Внутри каждого тира: рост Судьи 2 (MSE_ln, RMSE %) → убывание S₁. Знаковые метрики (Bias, Δρ) сравниваются по модулю.</text>
+
+<path class="ar" d="M 176 55 L 210 55"/>
+<path class="ar" d="M 365 55 L 398 55"/>
+<path class="ar" d="M 573 55 L 606 55"/>
+<path class="ar" d="M 756 55 L 786 55"/>
+<path class="ar" d="M 855 86 L 855 112 L 317 112 L 317 136"/>
+<path class="ar1" d="M 425 170 L 476 170"/>
+<path class="ar1" d="M 671 170 L 716 170"/>
+</svg>
+<figcaption>Приоритетная цепочка проверок Судьи 1 по порогам величины эффекта и переход к ранжированию по Судье 2.</figcaption>
+</figure>
+</section>
+
+<section id="s1-d2" class="level2">
+<h2>Глава 2. Односнимочное обесшумливание без временных рядов (SAR-ОБЕСШУМЛИВАНИЕ-01)</h2>
+<div class="io-card"><div class="io-title">Паспорт модуля: входы и выходы</div><div class="io-row"><div class="io-head"><a class="badge mod" href="#mod-sar-obes-01" title="Модуль односнимочного обесшумливания без временных рядов">SAR-ОБЕСШУМЛИВАНИЕ-01</a> <b>Модуль односнимочного обесшумливания без временных рядов</b> <span class="io-meta">пакет: <code>s1_despeckle_single</code> · требования: <code>ФТ-SAR-D2-1..5</code></span></div><div class="io-line"><span class="io-lbl">Принимает на вход:</span> <a class="badge art" href="#art-sar-02">SAR-АРТЕФАКТ-02</a> <a class="badge art" href="#art-sar-04">SAR-АРТЕФАКТ-04</a> <a class="badge art" href="#art-sar-15">SAR-АРТЕФАКТ-15</a></div><div class="io-line"><span class="io-lbl">Выход:</span> <a class="badge art" href="#art-sar-08">SAR-АРТЕФАКТ-08</a></div></div></div>
+<div class="opener"><div class="op-title">Проблема → цель → путь</div><div class="pgw-grid"><div class="pgw-card"><div class="pgw-h">Проблема</div><p>На первом кадре нового сезона (M = 1), в мокром снеге, при погодном выбросе или внутри свежего контура гари многовременного стека нет либо он невалиден.</p></div><div class="pgw-card"><div class="pgw-h">Что хотим</div><p>Выбрать и специфицировать рабочие односнимочные алгоритмы без утечки данных, которые проходят Судью 1, минимизируют риск в VV и VH и сохраняют границы и точечные цели.</p></div><div class="pgw-card"><div class="pgw-h">Как придём</div><ol class="pgw-steps"><li>оценить 43 односнимочных метода из 5 семейств в единой единоорбитной шкале</li><li>исключить методы с вырождением в тождество или пересглаживанием</li><li>разделить рекомендации под GPU (DL) и без-GPU / нулевое обучение</li><li>зафиксировать тайлинг 256×256 с перекрытием 32 пикс. и 2D-окном Ханна</li></ol></div></div><p>Переход от синтетического обучения к обучению на 8 географически независимых (> 200 км) реальных стеках Sentinel-1 RTC с median-LOO целями (коммит dd86968) убрал акварельное мыло у нейросетей и вывел 14 односнимочных методов в статус PASS по сводному бенчмарку.</p></div>
+
+<h3>Топ-15 односнимочных методов по сводному бенчмарку (8 единоорбитных полигонов)</h3>
+<table><thead><tr><th>#</th><th>Метод</th><th>Класс</th><th>Судья 1</th><th>\(S_1\)</th><th>\(\operatorname{MSE}_{\ln}\)</th><th>J2 VV</th><th>J2 VH</th><th>ENL</th><th>EPI</th><th>Bias VV, дБ</th><th>\(\Delta\rho\)</th><th>Время, мс</th></tr></thead><tbody><tr><td>1</td><td><code>cascade_ftv_resnet</code></td><td>cascade</td><td><span class="statusok">PASS</span> (8/8)</td><td>0.575</td><td><b>0.2890</b></td><td>50.77%</td><td>47.95%</td><td>128.1</td><td>0.449</td><td>-0.328</td><td>-0.031</td><td>253.9</td></tr><tr><td>2</td><td><code>cascade_bilateral_ftv_bilateral</code></td><td>cascade</td><td><span class="statusok">PASS</span> (7/8)</td><td>0.528</td><td><b>0.2979</b></td><td>52.15%</td><td>49.23%</td><td>46.1</td><td>0.440</td><td>-0.143</td><td>-0.112</td><td>136.1</td></tr><tr><td>3</td><td><code>cf_nls_yj</code></td><td>nonlocal</td><td><span class="statusok">PASS</span> (5/8)</td><td>0.462</td><td><b>0.3014</b></td><td>52.31%</td><td>49.50%</td><td>38.8</td><td>0.712</td><td>-0.204</td><td>-0.135</td><td>1599.7</td></tr><tr><td>4</td><td><code>mer_gammamle</code></td><td>dl</td><td><span class="statusok">PASS</span> (7/8)</td><td>0.498</td><td><b>0.3041</b></td><td>52.34%</td><td>49.83%</td><td>62.3</td><td>0.706</td><td>-0.263</td><td>-0.089</td><td>159.1</td></tr><tr><td>5</td><td><code>yolo26_n</code></td><td>dl</td><td><span class="statusok">PASS</span> (7/8)</td><td>0.517</td><td><b>0.3049</b></td><td>52.64%</td><td>49.84%</td><td>67.6</td><td>0.720</td><td>-0.174</td><td>-0.093</td><td>57.2</td></tr><tr><td>6</td><td><code>mer_dense</code></td><td>dl</td><td><span class="statusok">PASS</span> (6/8)</td><td>0.502</td><td><b>0.3084</b></td><td>52.81%</td><td>50.03%</td><td>72.6</td><td>0.714</td><td>-0.192</td><td>-0.105</td><td>160.0</td></tr><tr><td>7</td><td><code>mer_res</code></td><td>dl</td><td><span class="statusok">PASS</span> (6/8)</td><td>0.479</td><td><b>0.3088</b></td><td>52.94%</td><td>49.83%</td><td>76.3</td><td>0.716</td><td>-0.192</td><td>-0.122</td><td>175.5</td></tr><tr><td>8</td><td><code>mer_blind</code></td><td>dl</td><td><span class="statusok">PASS</span> (6/8)</td><td>0.503</td><td><b>0.3120</b></td><td>53.37%</td><td>50.35%</td><td>50.4</td><td>0.641</td><td>-0.220</td><td>-0.078</td><td>68.7</td></tr><tr><td>9</td><td><code>mer_extremedeep</code></td><td>dl</td><td><span class="statusok">PASS</span> (6/8)</td><td>0.494</td><td><b>0.3122</b></td><td>52.91%</td><td>50.39%</td><td>56.0</td><td>0.751</td><td>-0.245</td><td>-0.091</td><td>436.9</td></tr><tr><td>10</td><td><code>mer_base</code></td><td>dl</td><td><span class="statusok">PASS</span> (6/8)</td><td>0.474</td><td><b>0.3123</b></td><td>53.34%</td><td>50.31%</td><td>69.0</td><td>0.751</td><td>-0.218</td><td>-0.116</td><td>64.6</td></tr><tr><td>11</td><td><code>mer_cbam</code></td><td>dl</td><td><span class="statusok">PASS</span> (5/8)</td><td>0.457</td><td><b>0.3123</b></td><td>53.28%</td><td>49.97%</td><td>38.6</td><td>0.748</td><td>-0.169</td><td>-0.135</td><td>119.8</td></tr><tr><td>12</td><td><code>rpn_trigamma</code></td><td>dl</td><td><span class="statusok">PASS</span> (8/8)</td><td>0.669</td><td><b>0.3159</b></td><td>54.00%</td><td>51.58%</td><td>43.9</td><td>0.624</td><td>-0.112</td><td>-0.056</td><td>240.0</td></tr><tr><td>13</td><td><code>wavelet_bayes</code></td><td>spatial</td><td><span class="statusok">PASS</span> (8/8)</td><td>0.625</td><td><b>0.3168</b></td><td>54.04%</td><td>51.85%</td><td>97.1</td><td>0.303</td><td>+0.103</td><td>+0.038</td><td>897.6</td></tr><tr><td>14</td><td><code>resnet</code></td><td>dl</td><td><span class="statusok">PASS</span> (6/8)</td><td>0.510</td><td><b>0.3171</b></td><td>53.41%</td><td>50.73%</td><td>48.9</td><td>0.721</td><td>-0.197</td><td>-0.080</td><td>191.7</td></tr><tr><td>15</td><td><code>restormer</code></td><td>dl</td><td><span class="statusok">PASS</span> (5/8)</td><td>0.477</td><td><b>0.3175</b></td><td>53.49%</td><td>50.09%</td><td>48.4</td><td>0.709</td><td>-0.197</td><td>-0.115</td><td>312.8</td></tr></tbody></table>
+
+<h3>Разбор рабочих кандидатов для режима \(M = 1\)</h3>
+<p>Единого абсолютного победителя по всем осям одновременно нет — выбор зависит от того, какой критерий критичен в конкретном контуре (минимальный риск MSE, максимальная чистота остатка \(S_1\), резкость границ EPI, скорость или работа без GPU):</p>
+<ul>
+<li><code>cascade_ftv_resnet</code> (каскад вариационной FTV-предочистки и ResNet, обученного без утечки) даёт минимальную ошибку Судьи 2 среди всех 49 методов (VV 50.77%, VH 47.95%, 8/8 PASS, 253.9 мс), но заметно смягчает мелкие градиенты (EPI 0.449) и имеет смещение −0.328 дБ. Подходит для площадного оценивания биомассы и однородных массивов леса, где приоритет — минимум лог-дисперсии.</li>
+<li><code>rpn_trigamma</code> (<code>SAR_RPN_ConvNeXt</code>, 3 блока ConvNeXt, рецептивное поле 23×23 пикс.) проходит Судью 1 на всех полигонах (8/8 PASS) с максимальным среди односнимочных скором чистоты остатка (\(S_1 = 0.669\)), малым смещением (−0.112 дБ) и близкой к нулю невязкой корреляции (\(\Delta\rho = -0.056\)) при 240.0 мс. Это наиболее сбалансированный односнимочный денойзер по статистике спекла.</li>
+<li><code>yolo26_n</code> (лёгкая нейросеть 57.2 мс, 7/8 PASS, \(S_1 = 0.517\)) и <code>mer_gammamle</code> (159.1 мс, 7/8 PASS, VV 52.34%, VH 49.83%) сочетают низкий риск с высоким сохранением контуров (EPI 0.720 и 0.706). <code>yolo26_n</code> — основной быстрый кандидат для оперативного single-date фоллбэка на GPU.</li>
+<li><code>cf_nls_yj</code> (нелокальное сжатие с преобразованием Йео–Джонсона, без обучения, 5/8 PASS, VV 52.31%, VH 49.50%, EPI 0.712) — сильнейший односнимочный метод без нейросетевых весов, но дорогой по времени (1599.7 мс/сцену).</li>
+<li><code>sd_nagao</code> (9-секторный фильтр Нагао со стохастическим расстоянием Хеллингера, 26.0 мс) и <code>tau_p</code> (адаптивный фильтр Польцеля–Спокойного на симметризованной гамма-дивергенции Кульбака–Лейблера) на полном растре RTC недосглаживают сильно коррелированный спекл (\(\Delta\rho = -0.216\) и \(-0.218\)), однако внутри <b>RABASAR</b> на слабо коррелированном отношении \(\tau_t\) и в роли лёгкого префильтра <code>loo_light</code> они работают быстро, без GPU и с максимальным контрастом гари (Fire VH CNR 1.29–1.30).</li>
+</ul>
+
+<h3>Ключевые формулы безтренировочных базовых операторов</h3>
+<p>Направленный тест однородности <code>SD-Nagao</code> сравнивает центральный субокно-параметр \(\lambda_1\) с каждым из 9 секторов \(\lambda_i\) в окне \(5\times 5\) через расстояние Хеллингера для гамма-распределения с защитой от переполнения <code>float32</code>:</p>
+\[
+s_i = \left(\operatorname{clip}\!\left(\frac{2\sqrt{\lambda_1 \lambda_i}}{\lambda_1 + \lambda_i},\, 0,\, 1\right)\right)^L, \qquad
+w_i = \mathbb{I}[s_i \ge \alpha_{\text{sig}}].
+\]
+<p>Пространственный адаптивный фильтр <code>TAU-P</code> взвешивает соседей в окне \(5\times 5\) по симметризованной гамма-дивергенции Кульбака–Лейблера пилотной оценки \(\bar I\):</p>
+\[
+d(x, y) = L\left(\frac{\bar I(x)}{\bar I(y)} + \frac{\bar I(y)}{\bar I(x)} - 2\right), \qquad
+w(x, y) = \exp\!\left(-\frac{d(x, y)}{h^2}\right)\exp\!\left(-\frac{\|x - y\|^2}{2\sigma_s^2}\right).
+\]
+<p>J-инвариантный фильтр Ли (<code>j_inv_lee</code>) исключает центральный пиксель из локальных среднего \(\bar I_{\setminus x}\) и дисперсии \(\operatorname{Var}_{\setminus x}(I)\), устраняя пропуск изолированных выбросов спекла, где обычный Ли завышал вес \(W \to 1\).</p>
+</section>
+
+<section id="s1-d3" class="level2">
+<h2>Глава 3. Многовременное обесшумливание RABASAR (SAR-ОБЕСШУМЛИВАНИЕ-02)</h2>
+<div class="io-card"><div class="io-title">Паспорт модуля: входы и выходы</div><div class="io-row"><div class="io-head"><a class="badge mod" href="#mod-sar-obes-02" title="Модуль многовременного обесшумливания RABASAR">SAR-ОБЕСШУМЛИВАНИЕ-02</a> <b>Модуль многовременного обесшумливания RABASAR</b> <span class="io-meta">пакет: <code>s1_despeckle_rabasar</code> · требования: <code>ФТ-SAR-D3-1..6</code></span></div><div class="io-line"><span class="io-lbl">Принимает на вход:</span> <a class="badge art" href="#art-sar-06">SAR-АРТЕФАКТ-06</a> <a class="badge art" href="#art-sar-04">SAR-АРТЕФАКТ-04</a> <a class="badge art" href="#art-sar-15">SAR-АРТЕФАКТ-15</a></div><div class="io-line"><span class="io-lbl">Выход:</span> <a class="badge art" href="#art-sar-07">SAR-АРТЕФАКТ-07</a> <a class="badge art" href="#art-sar-09">SAR-АРТЕФАКТ-09</a></div></div></div>
+<div class="opener"><div class="op-title">Проблема → цель → путь</div><div class="pgw-grid"><div class="pgw-card"><div class="pgw-h">Проблема</div><p>Любой пространственный денойзер вынужден усреднять соседние пиксели и неизбежно размывает тонкие границы дорог, просек и кромку пожара.</p></div><div class="pgw-card"><div class="pgw-h">Что хотим</div><p>Вынести основное подавление спекла во временную ось по стеку одной орбиты, сохранив нативное разрешение стационарных объектов и мгновенно реагируя на свежие изменения.</p></div><div class="pgw-card"><div class="pgw-h">Как придём</div><ol class="pgw-steps"><li>собрать суперизображение s(p) без утечки целевого кадра (LOO / BWAM-Joint / light)</li><li>разделить целевой кадр на суперизображение τ_t = w_t / s</li><li>очистить почти стационарное отношение τ_t денойзером D</li><li>восстановить оценку v̂_t = s · τ̂_t с локальным отсечением гарей по GLR</li></ol></div></div><p>В отношении τ_t(p) = w_t(p) / s(p) рельеф, дороги, просеки и границы леса одинаково присутствуют в числителе и знаменателе и сокращаются. Денойзеру D остаётся чистить почти однородное поле спекла и редкие локальные изменения, поэтому пространственные детали сохраняются без мыла.</p></div>
+
+<figure class="diagram" id="diag-rabasar-flow">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 940 310" width="100%">
+<style>
+  .bg { fill: #ffffff; }
+  .box { fill: #fbfaf7; stroke: #4a5159; stroke-width: 1.5; rx: 7; }
+  .b1 { fill: #eef6f1; stroke: #1d6b4f; stroke-width: 2; rx: 7; }
+  .b2 { fill: #edf4fb; stroke: #2b6cb0; stroke-width: 2; rx: 7; }
+  .b3 { fill: #fdf6e7; stroke: #b7791f; stroke-width: 2; rx: 7; }
+  .b4 { fill: #f4effb; stroke: #6b46c1; stroke-width: 2; rx: 7; }
+  .b5 { fill: #fdeeee; stroke: #c53030; stroke-width: 2; rx: 7; }
+  .grp { fill: #f7f6f2; stroke: #c5c0b5; stroke-width: 1.2; stroke-dasharray: 5 4; rx: 9; }
+  text { font-family: "Segoe UI", system-ui, Arial, sans-serif; fill: #1f2328; }
+  .t-h { font-size: 13px; font-weight: 700; }
+  .t-s { font-size: 11px; fill: #4a5159; }
+  .t-g { font-size: 11.5px; font-weight: 700; fill: #1d6b4f; text-transform: uppercase; letter-spacing: 0.4px; }
+  .t-b { font-size: 10.5px; font-weight: 700; font-family: Consolas, Menlo, monospace; fill: #1d6b4f; }
+  .t-a { font-size: 10.5px; font-weight: 700; font-family: Consolas, Menlo, monospace; fill: #9c6210; }
+  .ar { fill: none; stroke: #4a5159; stroke-width: 1.7; marker-end: url(#arr); }
+  .ar1 { fill: none; stroke: #1d6b4f; stroke-width: 1.9; marker-end: url(#arr1); }
+  .ar5 { fill: none; stroke: #c53030; stroke-width: 1.7; stroke-dasharray: 5 3; marker-end: url(#arr5); }
+</style>
+<defs>
+  <marker id="arr" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#4a5159"/></marker>
+  <marker id="arr1" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#1d6b4f"/></marker>
+  <marker id="arr5" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#c53030"/></marker>
+</defs>
+
+<rect class="bg" x="0" y="0" width="940" height="310"/>
+<rect class="b2" x="16" y="34" width="188" height="92"/>
+<text class="t-h" x="28" y="58">Стек одной орбиты</text>
+<text class="t-s" x="28" y="78">w₁, …, w_M (M ≥ 2)</text>
+<text class="t-s" x="28" y="96">Одна физ. фаза сезона</text>
+<text class="t-s" x="28" y="114">Без погодных выбросов</text>
+
+<rect class="b1" x="242" y="20" width="224" height="120"/>
+<text class="t-h" x="254" y="44">Шаг 1. Суперизображение s(p)</text>
+<text class="t-s" x="254" y="64">• LOO: среднее без кадра t</text>
+<text class="t-s" x="254" y="82">• BWAM-GLR: веса v_k = exp(−GLR/T)</text>
+<text class="t-s" x="254" y="100">• Light (M=2..3): D_light(w_k)</text>
+<text class="t-s" x="254" y="118">  малого окна до взвешивания</text>
+
+<rect class="b3" x="504" y="34" width="176" height="92"/>
+<text class="t-h" x="516" y="58">Шаг 2. Отношение</text>
+<text class="t-s" x="516" y="78">τ_t(p) = w_t(p) / s(p)</text>
+<text class="t-s" x="516" y="96">Статика сокращается,</text>
+<text class="t-s" x="516" y="114">остаются спекл и гарь</text>
+
+<rect class="b4" x="718" y="34" width="206" height="92"/>
+<text class="t-h" x="730" y="58">Шаг 3. Очистка и сборка</text>
+<text class="t-s" x="730" y="78">τ̂_t = D(τ_t) (RPN / SD-Nagao)</text>
+<text class="t-s" x="730" y="96">v̂_t(p) = s(p) · τ̂_t(p)</text>
+<text class="t-s" x="730" y="114">сохранение линейного среднего</text>
+
+<rect class="b5" x="242" y="182" width="682" height="102"/>
+<text class="t-h" x="256" y="206">Защита от размывания пожаров и рубок (GLR Change Gate)</text>
+<text class="t-s" x="256" y="228">Патчевая статистика GLR с множителем N_eff проверяет отличие кадра w_t от архивных кадров w_k.</text>
+<text class="t-s" x="256" y="246">На свежей гари (−2..−4 дБ в VH) вес прошлогодних кадров падает ниже 0.2 — архив отключается локально в пикселе,</text>
+<text class="t-s" x="256" y="264">и контур гари обрабатывается односнимочным фоллбэком без ореолов и без усреднения с живым лесом.</text>
+
+<path class="ar1" d="M 204 80 L 242 80"/>
+<path class="ar1" d="M 466 80 L 504 80"/>
+<path class="ar1" d="M 680 80 L 718 80"/>
+<path class="ar5" d="M 354 140 L 354 182"/>
+<path class="ar5" d="M 820 182 L 820 126"/>
+</svg>
+<figcaption>Трёхшаговый конвейер RABASAR с облегчённой предочисткой на холодном старте и патчевой GLR-защитой от гарей.</figcaption>
+</figure>
+
+<h3>Сравнение всех многовременных методов в сводном бенчмарке (8 сцен, \(M = 3\))</h3>
+<table><thead><tr><th>#</th><th>Метод</th><th>Класс</th><th>Судья 1</th><th>\(S_1\)</th><th>\(\operatorname{MSE}_{\ln}\)</th><th>J2 VV</th><th>J2 VH</th><th>ENL</th><th>EPI</th><th>Bias VV, дБ</th><th>\(\Delta\rho\)</th><th>Время, мс</th></tr></thead><tbody><tr><td>1</td><td><code>rabasar_dl</code></td><td>multitemp</td><td><span class="statusok">PASS</span> (8/8)</td><td>0.689</td><td><b>0.2905</b></td><td>51.10%</td><td>49.15%</td><td>14.7</td><td>0.723</td><td>-0.003</td><td>-0.050</td><td>329.7</td></tr><tr><td>2</td><td><code>quegan_yu</code></td><td>multitemp</td><td><span class="statusok">PASS</span> (8/8)</td><td>0.573</td><td><b>0.3136</b></td><td>53.38%</td><td>51.39%</td><td>12.8</td><td>0.810</td><td>-0.004</td><td>-0.088</td><td>130.1</td></tr><tr><td>3</td><td><code>cascade_tau_v_mulog</code></td><td>cascade</td><td><span class="statusok">PASS</span> (8/8)</td><td>0.511</td><td><b>0.3197</b></td><td>54.05%</td><td>51.08%</td><td>13.7</td><td>0.766</td><td>-0.006</td><td>-0.114</td><td>4001.8</td></tr><tr><td>4</td><td><code>cascade_tau_v_srad</code></td><td>cascade</td><td><span class="statusok">PASS</span> (8/8)</td><td>0.510</td><td><b>0.3226</b></td><td>54.41%</td><td>51.41%</td><td>12.4</td><td>0.815</td><td>-0.050</td><td>-0.113</td><td>1151.4</td></tr><tr><td>5</td><td><code>tau_v</code></td><td>multitemp</td><td><span class="statusok">PASS</span> (8/8)</td><td>0.506</td><td><b>0.3383</b></td><td>55.88%</td><td>53.04%</td><td>10.2</td><td>0.863</td><td>-0.006</td><td>-0.116</td><td>120.0</td></tr><tr><td>6</td><td><code>cascade_tau_v_p</code></td><td>cascade</td><td><span class="statuspart">MIXED</span> (4/8)</td><td>0.473</td><td><b>0.2934</b></td><td>51.64%</td><td>48.58%</td><td>26.1</td><td>0.610</td><td>-0.130</td><td>-0.150</td><td>817.3</td></tr></tbody></table>
+<p>Даже на коротком бенчмарковом стеке из трёх сезонных кадров <code>rabasar_dl</code> проходит Судью 1 на всех восьми полигонах (8/8 PASS) с наивысшим среди всех 49 методов скором чистоты остатка (\(S_1 = 0.689\)), практически нулевым смещением (−0.003 дБ), низким лог-риском (VV 51.10%, VH 49.15%) и высоким сохранением градиентов (EPI 0.723). Классический <code>quegan_yu</code> и <code>tau_v</code> также дают 8/8 PASS и почти нулевое смещение (−0.004 и −0.006 дБ) при высокой скорости (120–130 мс), но уступают по лог-риску на 2.3–4.8 п.п.</p>
+
+<h3>Математика суперизображения: LOO, BWAM-GLR и облегчённая предочистка <code>light</code></h3>
+<p>Если целевой кадр \(w_t\) включается в среднее (режим <code>AM</code>), его собственный спекл частично попадает в знаменатель \(s\) и сокращается в отношении \(\tau_t\), искажая распределение шума. Исключение целевого кадра (<code>LOO</code>) и патчевое взвешивание изменений (<code>BWAM-Joint</code>) делают числитель и знаменатель независимыми:</p>
+\[
+s_{\text{LOO}}(p) = \frac{1}{M - 1} \sum_{k \ne t} w_k(p), \qquad
+s_{\text{BWAM}}(p) = \frac{\sum_{k \ne t} v_k(p)\, w_k(p)}{\sum_{k \ne t} v_k(p)}, \qquad
+v_k(p) = \exp\!\left(-\frac{N_{\text{eff}} \cdot \mathrm{GLR}(w_t, w_k)(p)}{T}\right),
+\]
+\[
+\mathrm{GLR}(w_t, w_k) = L \ln\frac{(w_t + w_k)^2}{4\, w_t\, w_k}.
+\]
+<p>Множитель эффективного числа независимых пикселей патча \(N_{\text{eff}}\) критичен: без него попиксельная GLR-статистика на гари −2…−4 дБ давала вес \(v_k \approx 1.0\) и размывала свежий пожар прошлогодним лесом. После калибровки с \(N_{\text{eff}}\) вес архивных кадров внутри контура гари падает ниже 0.2.</p>
+
+<p>Отдельно проверена гипотеза усреднения по легко обесшумленным кадрам (<code>am_light</code> / <code>loo_light</code> / <code>bwam_light</code>): \(s_{\text{light}}(p) = \tfrac{1}{M_s}\sum_k \mathcal{D}_{\text{light}}(w_k)(p)\), где \(\mathcal{D}_{\text{light}}\) — быстрый краесохраняющий префильтр малого окна (\(3\times 3\) или лёгкий <code>SD-Nagao</code>). Для линейного оператора порядок операций не имеет значения, но для нелинейных краесохраняющих фильтров и весов GLR предочистка до объединения даёт выигрыш в двух режимах:</p>
+<ul>
+<li>При холодном старте (\(M = 2\dots 3\)) один опорный кадр имеет \(L_s = 4.4\), и знаменатель вносит 32–50% всей дисперсии отношения \(\tau_t\). Префильтр поднимает эффективное число взглядов знаменателя в ~2.5 раза и сокращает ошибку VH на реальном лесу 2024 года при \(M = 2\) с 21.57% до 16.92% (таблица в Главе 4).</li>
+<li>В режиме <code>bwam_light</code> веса \(v_k\) считаются по предварительно очищенным кадрам с \(L_{\text{eff}} \approx 12\text{–}15\), что в 2.5–3 раза улучшает разделимость гари −3 дБ от спекла в весовой маске. При \(M \ge 5\) префильтр отключается, чтобы не вносить лишнюю пространственную корреляцию в знаменатель.</li>
+</ul>
+
+<h3>Глубокая абляция суперизображения и денойзеров отношения (0% утечки)</h3>
+<table><thead><tr><th>Конфигурация</th><th>Суперизображение</th><th>Денойзер \(\tau_t\)</th><th>Судья 1</th><th>\(S_1\)</th><th>Bias VH, дБ</th><th>ENL</th><th>EPI</th><th>Fire VH CNR</th><th>Кромка гари, дБ</th></tr></thead><tbody><tr><td><code>B05_ratio_rpn_v2_cv_loo_b000</code></td><td><code>loo</code></td><td><code>ratio_rpn_v2</code></td><td><span class="statusok">PASS</span> (8/8)</td><td>0.752</td><td>+0.487</td><td>4.3</td><td>1.328</td><td>0.571</td><td>-0.15</td></tr><tr><td><code>B06_ratio_rpn_v2_cv_bwam_b000</code></td><td><code>bwam_joint</code></td><td><code>ratio_rpn_v2</code></td><td><span class="statusok">PASS</span> (8/8)</td><td>0.706</td><td>+0.066</td><td>7.8</td><td>0.945</td><td>0.874</td><td>-1.29</td></tr><tr><td><code>B04_ratio_rpn_v2_cv_am_b000</code></td><td><code>am</code></td><td><code>ratio_rpn_v2</code></td><td><span class="statusok">PASS</span> (8/8)</td><td>0.705</td><td>+0.069</td><td>6.7</td><td>0.955</td><td>0.874</td><td>-1.28</td></tr><tr><td><code>E03_loo_taup_h14_b000</code></td><td><code>loo</code></td><td><code>tau_p</code></td><td><span class="statusok">PASS</span> (8/8)</td><td>0.566</td><td>+0.240</td><td>12.1</td><td>0.898</td><td>1.294</td><td>-2.01</td></tr><tr><td><code>C06_median_sdnagao_b000</code></td><td><code>median</code></td><td><code>sd_nagao</code></td><td><span class="statusok">PASS</span> (6/8)</td><td>0.532</td><td>+0.118</td><td>10.3</td><td>0.915</td><td>1.234</td><td>-2.26</td></tr><tr><td><code>C02_loo_sdnagao_b000</code></td><td><code>loo</code></td><td><code>sd_nagao</code></td><td><span class="statusok">PASS</span> (6/8)</td><td>0.512</td><td>+0.257</td><td>12.6</td><td>0.882</td><td>1.300</td><td>-1.95</td></tr><tr><td><code>C05_bwam_joint15_sdnagao_b000</code></td><td><code>bwam_joint</code></td><td><code>sd_nagao</code></td><td><span class="statusok">PASS</span> (5/8)</td><td>0.468</td><td>+0.007</td><td>12.5</td><td>0.860</td><td>1.281</td><td>-2.22</td></tr><tr><td><code>E06_loo_rulog_admm_b000</code></td><td><code>loo</code></td><td><code>rulog_admm</code></td><td><span class="statuspart">MIXED</span> (4/8)</td><td>0.468</td><td>-0.119</td><td>11.8</td><td>0.842</td><td>1.279</td><td>-2.54</td></tr><tr><td><code>C01_am_sdnagao_b000</code></td><td><code>am</code></td><td><code>sd_nagao</code></td><td><span class="statusok">PASS</span> (4/8)</td><td>0.455</td><td>+0.002</td><td>12.9</td><td>0.838</td><td>1.285</td><td>-2.22</td></tr></tbody></table>
+<figure><img src="figures/fig06_rabasar_ablation_and_denoisers.png" alt="Рис. 4. Глубокая абляция 30 конфигураций RABASAR (0% утечки): нейросеть ratio_rpn_v2 даёт максимум скора Судьи 1 (0.752, 8/8 PASS), а безтренировочные TAU-P (h=1.4) и SD-Nagao с LOO/BWAM-Joint держат максимальный контраст гари (Fire VH CNR 1.28–1.30)." /><figcaption>Рис. 4. Глубокая абляция 30 конфигураций RABASAR (0% утечки): нейросеть ratio_rpn_v2 даёт максимум скора Судьи 1 (0.752, 8/8 PASS), а безтренировочные TAU-P (h=1.4) и SD-Nagao с LOO/BWAM-Joint держат максимальный контраст гари (Fire VH CNR 1.28–1.30).</figcaption></figure>
+</section>
+
+<section id="s1-d4" class="level2">
+<h2>Глава 4. Сезонные окна, холодный старт и кросс-годовой архив (SAR-ПРЕДОБРАБОТКА-03, SAR-АРХИВ-01)</h2>
+<div class="io-card"><div class="io-title">Паспорт модуля: входы и выходы</div><div class="io-row"><div class="io-head"><a class="badge mod" href="#mod-sar-pred-03" title="Модуль формирования однородного сезонного пула">SAR-ПРЕДОБРАБОТКА-03</a> <b>Модуль формирования однородного сезонного пула</b> <span class="io-meta">пакет: <code>s1_seasonal_pool</code> · требования: <code>ФТ-SAR-D4-1..4</code></span></div><div class="io-line"><span class="io-lbl">Принимает на вход:</span> <a class="badge art" href="#art-sar-02">SAR-АРТЕФАКТ-02</a> <span class="ext-io">АРТЕФАКТ-04 ERA5-Land</span> <span class="ext-io">АРТЕФАКТ-17 Фронты</span> <a class="badge art" href="#art-sar-14">SAR-АРТЕФАКТ-14</a></div><div class="io-line"><span class="io-lbl">Выход:</span> <a class="badge art" href="#art-sar-06">SAR-АРТЕФАКТ-06</a></div></div><div class="io-row"><div class="io-head"><a class="badge mod" href="#mod-sar-arh-01" title="Модуль компактного посезонного архива SAR">SAR-АРХИВ-01</a> <b>Модуль компактного посезонного архива SAR</b> <span class="io-meta">пакет: <code>s1_archive</code> · требования: <code>ФТ-SAR-D4-5..6</code></span></div><div class="io-line"><span class="io-lbl">Принимает на вход:</span> <a class="badge art" href="#art-sar-07">SAR-АРТЕФАКТ-07</a> <span class="ext-io">АРТЕФАКТ-23 / 25 Нарушения P1</span></div><div class="io-line"><span class="io-lbl">Выход:</span> <a class="badge art" href="#art-sar-14">SAR-АРТЕФАКТ-14</a></div></div></div>
+<div class="opener"><div class="op-title">Проблема → цель → путь</div><div class="pgw-grid"><div class="pgw-card"><div class="pgw-h">Проблема</div><p>Смешивать в одном суперизображении зиму, бесснежные «голые палки» и летнюю листву нельзя, а при строгом ожидании накопления нового сезона RABASAR простаивает в холодном старте большую часть года.</p></div><div class="pgw-card"><div class="pgw-h">Что хотим</div><p>Определять 6 физических фаз поверхности без календарных дат и перекрывать холодный старт архивом той же фазы прошлого года с GLR-защитой и режимом loo_light.</p></div><div class="pgw-card"><div class="pgw-h">Как придём</div><ol class="pgw-steps"><li>классифицировать дату в одну из 6 физических фаз по фронтам P1 и ERA5-Land</li><li>отсеивать одиночные погодные провалы |Δmed(VH)| > 1.5 дБ</li><li>дополнять короткий пул M < 8 суперизображением той же фазы года t−1 через BWAM-Joint</li><li>исключать до-пожарные кадры архива при подтверждённом нарушении П24</li></ol></div></div><p>По требованию ФТ-D1-4 оптического ТЗ в коде запрещены фиксированные календарные даты. Сезонный пул SAR опирается на фенологические фронты Ŝ_y, Â_y из АРТЕФАКТ-17, температуру и снег из ERA5-Land (АРТЕФАКТ-04) и собственный всепогодный индикатор VH/VV.</p></div>
+
+<h3>Шесть физических режимов поверхности (без календарных констант)</h3>
+<table>
+<thead><tr><th>Фаза</th><th>Физическое условие</th><th>Правило сборки пула \(s(p)\) внутри одной орбиты</th></tr></thead>
+<tbody>
+<tr><td><code>leaf_on_veg</code> (летнее плато)</td><td>\(g(t) > 0.9\), т. е. \(t \in (\hat S_y + 2.2/\hat m_S,\; \hat A_y - 2.2/\hat m_A)\); до фиксации \(\hat S_y\) — климатология архива + скачок VH/VV</td><td>Каузальный стек текущей фазы (\(t_k < t\)). Пока \(M_{\text{curr}} < 8\), дополняется летним плато года \(t-1\) (фактически середина мая — начало сентября) через <code>BWAM-Joint</code> / <code>bwam_light</code>.</td></tr>
+<tr><td><code>bare_dormant</code> (бесснежный покой)</td><td>\(g(t) < 0.1\), \(h_{\text{snow}} < 1\) см, \(T_{2m} > 0^\circ\text{C}\)</td><td>Изолирован от листвы и снега. Из-за малой длины (2–4 пролёта) дополняется той же фазой прошлого года либо <code>loo_light</code> / <code>single_date</code>.</td></tr>
+<tr><td><code>winter_dry_snow</code> (сухой снег)</td><td>\(g(t) < 0.1\), \(h_{\text{snow}} \ge 1\) см, \(T_{2m} \le -1^\circ\text{C}\)</td><td>Сухой снег прозрачен в C-диапазоне; отдельный стек сухих зимних пролётов + архив \(t-1\).</td></tr>
+<tr><td><code>winter_wet_snow</code> (мокрый снег / оттепель)</td><td>\(h_{\text{snow}} \ge 1\) см, \(T_{2m} > -1^\circ\text{C}\)</td><td>Сильное поглощение сигнала (−2…−4 дБ). Строго изолируется от сухого снега (иначе ошибка J2 взлетает с 12% до 41%); используется <code>single_date</code>.</td></tr>
+<tr><td><code>transition_front</code> (весна / осень)</td><td>\(g(t) \in [0.1, 0.9]\)</td><td>Быстрая смена листвы и влажности; запрещено широкое окно. Адаптивный Top-K по корреляции + <code>BWAM-Joint</code> или <code>single_date</code>.</td></tr>
+<tr><td><code>weather_outlier</code> (заморозок / ливень)</td><td>\(|\operatorname{med}(\text{VH}_k) - \operatorname{med}_{\text{pool}}(\text{VH})| > 1.5\) дБ</td><td>Зафиксировано на реальном лесу 2024-09-23 (−3.0 дБ за 1 пролёт при NDVI = 0.74). Кадр исключается из чужих суперизображений; сам кадр чистится с глобальной нормировкой масштаба или <code>single_date</code>.</td></tr>
+</tbody>
+</table>
+<figure><img src="figures/fig09_phenology_2023_vs_2024.png" alt="Рис. 5. Сравнение 2023 и 2024 годов на полигоне forest (орбита 65 DESC): всепогодный SAR-индикатор VH/VV (точность 84.7% без календаря), одиночные погодные провалы VH (−3.0 дБ 2024-09-23) и слепые облачные окна Sentinel-2 (35 и 59 дней)." /><figcaption>Рис. 5. Сравнение 2023 и 2024 годов на полигоне forest (орбита 65 DESC): всепогодный SAR-индикатор VH/VV (точность 84.7% без календаря), одиночные погодные провалы VH (−3.0 дБ 2024-09-23) и слепые облачные окна Sentinel-2 (35 и 59 дней).</figcaption></figure>
+
+<h3>Математика и эмпирика холодного старта (\(M = 1\dots 20\))</h3>
+<p>Для LOO-суперизображения из \(M - 1\) кадров дисперсия отношения равна сумме лог-дисперсий числителя и знаменателя: \(\operatorname{Var}(\ln \tau_t) = \psi_1(L) + \psi_1((M-1)L)\). Доля шума знаменателя равна \(\frac{\psi_1((M-1)L)}{\psi_1(L) + \psi_1((M-1)L)}\), а эффективное число взглядов отношения — \(L_{\text{ratio}} = L \cdot \frac{M-1}{M}\) [Ф].</p>
+<table><thead><tr><th>\(M\)</th><th>Дни (12д / 6д)</th><th>\(L_{\text{LOO}}\)</th><th>\(L_{\text{ratio}}\)</th><th>Эфф., %</th><th>Шум знам., %</th><th>ENL (лето 2024)</th><th>J2 VV (лето)</th><th>Fire CNR</th><th>Стадия</th></tr></thead><tbody><tr><td><b>1</b></td><td>0 / 0</td><td>0.0</td><td>0.00</td><td>0.0%</td><td>100.0%</td><td>—</td><td>—</td><td>—</td><td>Холодный старт (только single-date)</td></tr><tr><td><b>2</b></td><td>12 / 6</td><td>4.4</td><td>2.20</td><td>50.0%</td><td>50.0%</td><td>16.4</td><td>25.14%</td><td>1.415</td><td>Разгон (высокий шум знаменателя >30%)</td></tr><tr><td><b>3</b></td><td>24 / 12</td><td>8.8</td><td>2.93</td><td>66.7%</td><td>32.1%</td><td>22.9</td><td>22.99%</td><td>1.476</td><td>Разгон (высокий шум знаменателя >30%)</td></tr><tr><td><b>4</b></td><td>36 / 18</td><td>13.2</td><td>3.30</td><td>75.0%</td><td>23.6%</td><td>24.6</td><td>22.20%</td><td>1.502</td><td>Рабочий режим (80% эффективности)</td></tr><tr><td><b>5</b></td><td>48 / 24</td><td>17.6</td><td>3.52</td><td>80.0%</td><td>18.6%</td><td>27.0</td><td>21.76%</td><td>1.515</td><td>Рабочий режим (80% эффективности)</td></tr><tr><td><b>6</b></td><td>60 / 30</td><td>22.0</td><td>3.67</td><td>83.3%</td><td>15.4%</td><td>28.1</td><td>21.52%</td><td>1.520</td><td>Почти полные обороты (85–90%)</td></tr><tr><td><b>8</b></td><td>84 / 42</td><td>30.8</td><td>3.85</td><td>87.5%</td><td>11.5%</td><td>31.0</td><td>21.21%</td><td>1.529</td><td>Почти полные обороты (85–90%)</td></tr><tr><td><b>10</b></td><td>108 / 54</td><td>39.6</td><td>3.96</td><td>90.0%</td><td>9.1%</td><td>31.4</td><td>21.00%</td><td>1.533</td><td>Полные обороты (насыщение >=90%)</td></tr><tr><td><b>11</b></td><td>120 / 60</td><td>44.0</td><td>4.00</td><td>90.9%</td><td>8.3%</td><td>31.9</td><td>20.95%</td><td>1.535</td><td>Полные обороты (насыщение >=90%)</td></tr><tr><td><b>15</b></td><td>168 / 84</td><td>61.6</td><td>4.11</td><td>93.3%</td><td>6.0%</td><td>—</td><td>—</td><td>—</td><td>Полные обороты (насыщение >=90%)</td></tr><tr><td><b>20</b></td><td>228 / 114</td><td>83.6</td><td>4.18</td><td>95.0%</td><td>4.5%</td><td>—</td><td>—</td><td>—</td><td>Полные обороты (насыщение >=90%)</td></tr></tbody></table>
+<figure><img src="figures/fig07_seasonal_coldstart_curves.png" alt="Рис. 6. Теоретические кривые холодного старта LOO (слева) и реальная проверка лета 2024 на полигоне forest (справа): light-denoised суперизображение на M=2..3 закрывает провал холодного старта до уровня полного окна." /><figcaption>Рис. 6. Теоретические кривые холодного старта LOO (слева) и реальная проверка лета 2024 на полигоне forest (справа): light-denoised суперизображение на M=2..3 закрывает провал холодного старта до уровня полного окна.</figcaption></figure>
+
+<h3>Эмпирический выигрыш <code>loo_light</code> на старте сезона (forest, 2024)</h3>
+<table><thead><tr><th>Сезон</th><th>Стратегия</th><th>\(M\)</th><th>Шум знам.</th><th>\(S_1\)</th><th>J2 VV</th><th>J2 VH</th><th>ENL</th><th>Fire CNR</th></tr></thead><tbody><tr><td>Лето 2024</td><td>Raw вход</td><td>1</td><td>100.0%</td><td>0.115</td><td>36.11%</td><td><b>32.16%</b></td><td>12.3</td><td>1.358</td></tr><tr><td>Лето 2024</td><td>Single-date SD-Nagao</td><td>1</td><td>100.0%</td><td>0.471</td><td>21.58%</td><td><b>15.55%</b></td><td>40.8</td><td>1.595</td></tr><tr><td>Лето 2024</td><td>Single-date TAU-P</td><td>1</td><td>100.0%</td><td>0.480</td><td>20.76%</td><td><b>14.40%</b></td><td>49.5</td><td>1.615</td></tr><tr><td>Лето 2024</td><td>LOO сырой стек (SD-Nagao)</td><td>2</td><td>50.0%</td><td>0.425</td><td>25.14%</td><td><b>21.57%</b></td><td>16.4</td><td>1.415</td></tr><tr><td>Лето 2024</td><td>LOO сырой стек (SD-Nagao)</td><td>3</td><td>32.1%</td><td>0.439</td><td>22.99%</td><td><b>18.28%</b></td><td>22.9</td><td>1.476</td></tr><tr><td>Лето 2024</td><td>LOO сырой стек (SD-Nagao)</td><td>5</td><td>18.6%</td><td>0.446</td><td>21.76%</td><td><b>16.42%</b></td><td>27.0</td><td>1.515</td></tr><tr><td>Лето 2024</td><td>LOO сырой стек (SD-Nagao)</td><td>8</td><td>11.5%</td><td>0.447</td><td>21.21%</td><td><b>15.52%</b></td><td>31.0</td><td>1.529</td></tr><tr><td>Лето 2024</td><td>LOO light-denoised (SD-Nagao)</td><td>2</td><td>32.1%</td><td>0.473</td><td>22.02%</td><td><b>16.92%</b></td><td>28.5</td><td>1.512</td></tr><tr><td>Лето 2024</td><td>LOO light-denoised (SD-Nagao)</td><td>3</td><td>18.6%</td><td>0.463</td><td>21.49%</td><td><b>15.81%</b></td><td>32.0</td><td>1.538</td></tr><tr><td>Зима 2024</td><td>Raw вход</td><td>1</td><td>100.0%</td><td>0.114</td><td>52.01%</td><td><b>52.13%</b></td><td>11.6</td><td>1.597</td></tr><tr><td>Зима 2024</td><td>Single-date SD-Nagao</td><td>1</td><td>100.0%</td><td>0.425</td><td>40.53%</td><td><b>40.80%</b></td><td>26.4</td><td>1.849</td></tr><tr><td>Зима 2024</td><td>Single-date TAU-P</td><td>1</td><td>100.0%</td><td>0.435</td><td>39.89%</td><td><b>40.15%</b></td><td>29.8</td><td>1.870</td></tr><tr><td>Зима 2024</td><td>LOO сырой стек (SD-Nagao)</td><td>2</td><td>50.0%</td><td>0.398</td><td>41.64%</td><td><b>41.99%</b></td><td>12.4</td><td>1.679</td></tr><tr><td>Зима 2024</td><td>LOO сырой стек (SD-Nagao)</td><td>3</td><td>32.1%</td><td>0.409</td><td>41.18%</td><td><b>41.65%</b></td><td>15.6</td><td>1.743</td></tr><tr><td>Зима 2024</td><td>LOO сырой стек (SD-Nagao)</td><td>5</td><td>18.6%</td><td>0.413</td><td>40.91%</td><td><b>41.35%</b></td><td>20.5</td><td>1.778</td></tr><tr><td>Зима 2024</td><td>LOO сырой стек (SD-Nagao)</td><td>8</td><td>11.5%</td><td>0.414</td><td>40.75%</td><td><b>41.18%</b></td><td>22.5</td><td>1.791</td></tr><tr><td>Зима 2024</td><td>LOO light-denoised (SD-Nagao)</td><td>2</td><td>32.1%</td><td>0.437</td><td>40.50%</td><td><b>40.90%</b></td><td>18.5</td><td>1.780</td></tr><tr><td>Зима 2024</td><td>LOO light-denoised (SD-Nagao)</td><td>3</td><td>18.6%</td><td>0.428</td><td>40.60%</td><td><b>41.09%</b></td><td>20.9</td><td>1.799</td></tr></tbody></table>
+
+<h3>Годовое покрытие рабочим режимом и компактный архив</h3>
+<p>Без прошлогоднего архива один спутник S1A (шаг 12 суток) держит RABASAR на полных оборотах (\(M \ge 8\)) лишь четверть года (24.7–25.1%). Хранение посезонных робастных суперизображений в <code>SAR-АРХИВ-01</code> (<code>float16</code>/<code>int16</code> в лог-шкале, ~16 байт на пиксель-орбиту-фазу, менее 1.5 ГБ на тайл 30 м с Zstd) поднимает годовое покрытие до 77.0–85.5% на S1A и до 96.7% на паре S1A + S1C.</p>
+<table><thead><tr><th>Цикл</th><th>Орбита</th><th>Режим формирования окна</th><th>Рабочий \(M\ge 5\), дн (%)</th><th>Полные обороты \(M\ge 8\), дн (%)</th><th>По сезонам \(M\ge 8\) (З/В/Л/О), дн</th></tr></thead><tbody><tr><td>2023</td><td>S1A (12 дн)</td><td>Строго текущий сезон (4 режима)</td><td>174 (47.7%)</td><td><b>90 (24.7%)</b></td><td>30 / 0 / 60 / 0</td></tr><tr><td>2023</td><td>S1A (12 дн)</td><td>Текущий сезон + деление зимы (сухой/мокрый снег)</td><td>126 (34.5%)</td><td><b>60 (16.4%)</b></td><td>0 / 0 / 60 / 0</td></tr><tr><td>2023</td><td>S1A (12 дн)</td><td>Архив t−1 год + BWAM-GLR</td><td>341 (93.4%)</td><td><b>281 (77.0%)</b></td><td>102 / 0 / 132 / 47</td></tr><tr><td>2023</td><td>S1A (12 дн)</td><td>Адаптивный Top-K + 2 года BWAM-GLR</td><td>341 (93.4%)</td><td><b>341 (93.4%)</b></td><td>102 / 60 / 132 / 47</td></tr><tr><td>2023</td><td>S1A+1C (6 дн)</td><td>Строго текущий сезон (4 режима)</td><td>269 (73.7%)</td><td><b>197 (54.0%)</b></td><td>72 / 18 / 102 / 5</td></tr><tr><td>2023</td><td>S1A+1C (6 дн)</td><td>Текущий сезон + деление зимы (сухой/мокрый снег)</td><td>245 (67.1%)</td><td><b>155 (42.5%)</b></td><td>30 / 18 / 102 / 5</td></tr><tr><td>2023</td><td>S1A+1C (6 дн)</td><td>Архив t−1 год + BWAM-GLR</td><td>353 (96.7%)</td><td><b>353 (96.7%)</b></td><td>108 / 60 / 138 / 47</td></tr><tr><td>2023</td><td>S1A+1C (6 дн)</td><td>Адаптивный Top-K + 2 года BWAM-GLR</td><td>353 (96.7%)</td><td><b>353 (96.7%)</b></td><td>108 / 60 / 138 / 47</td></tr><tr><td>2024</td><td>S1A (12 дн)</td><td>Строго текущий сезон (4 режима)</td><td>193 (52.7%)</td><td><b>92 (25.1%)</b></td><td>25 / 0 / 67 / 0</td></tr><tr><td>2024</td><td>S1A (12 дн)</td><td>Текущий сезон + деление зимы (сухой/мокрый снег)</td><td>145 (39.6%)</td><td><b>67 (18.3%)</b></td><td>0 / 0 / 67 / 0</td></tr><tr><td>2024</td><td>S1A (12 дн)</td><td>Архив t−1 год + BWAM-GLR</td><td>342 (93.4%)</td><td><b>313 (85.5%)</b></td><td>97 / 0 / 139 / 77</td></tr><tr><td>2024</td><td>S1A (12 дн)</td><td>Адаптивный Top-K + 2 года BWAM-GLR</td><td>342 (93.4%)</td><td><b>342 (93.4%)</b></td><td>97 / 29 / 139 / 77</td></tr><tr><td>2024</td><td>S1A+1C (6 дн)</td><td>Строго текущий сезон (4 режима)</td><td>270 (73.8%)</td><td><b>211 (57.7%)</b></td><td>67 / 0 / 109 / 35</td></tr><tr><td>2024</td><td>S1A+1C (6 дн)</td><td>Текущий сезон + деление зимы (сухой/мокрый снег)</td><td>246 (67.2%)</td><td><b>169 (46.2%)</b></td><td>25 / 0 / 109 / 35</td></tr><tr><td>2024</td><td>S1A+1C (6 дн)</td><td>Архив t−1 год + BWAM-GLR</td><td>354 (96.7%)</td><td><b>354 (96.7%)</b></td><td>103 / 29 / 145 / 77</td></tr><tr><td>2024</td><td>S1A+1C (6 дн)</td><td>Адаптивный Top-K + 2 года BWAM-GLR</td><td>354 (96.7%)</td><td><b>354 (96.7%)</b></td><td>103 / 29 / 145 / 77</td></tr></tbody></table>
+<figure><img src="figures/fig08_annual_uptime_modes.png" alt="Рис. 7. Доля дней 2024 года в режиме полных оборотов M ≥ 8: переход от строго сезонного окна к архиву t−1 год + BWAM-GLR увеличивает покрытие с 25.1% до 85.5% на S1A и до 96.7% на S1A + S1C." /><figcaption>Рис. 7. Доля дней 2024 года в режиме полных оборотов M ≥ 8: переход от строго сезонного окна к архиву t−1 год + BWAM-GLR увеличивает покрытие с 25.1% до 85.5% на S1A и до 96.7% на S1A + S1C.</figcaption></figure>
+</section>
+
+<section id="s1-d5" class="level2">
+<h2>Глава 5. Маршрутизатор режимов, детекция гарей и фьюжн ASC + DESC (SAR-ОБЕСШУМЛИВАНИЕ-03, SAR-ДЕТЕКЦИЯ-01)</h2>
+<div class="io-card"><div class="io-title">Паспорт модуля: входы и выходы</div><div class="io-row"><div class="io-head"><a class="badge mod" href="#mod-sar-obes-03" title="Маршрутизатор режимов и унификация выхода">SAR-ОБЕСШУМЛИВАНИЕ-03</a> <b>Маршрутизатор режимов и унификация выхода</b> <span class="io-meta">пакет: <code>s1_despeckle_router</code> · требования: <code>ФТ-SAR-D5-1..3</code></span></div><div class="io-line"><span class="io-lbl">Принимает на вход:</span> <a class="badge art" href="#art-sar-06">SAR-АРТЕФАКТ-06</a> <a class="badge art" href="#art-sar-08">SAR-АРТЕФАКТ-08</a> <a class="badge art" href="#art-sar-09">SAR-АРТЕФАКТ-09</a></div><div class="io-line"><span class="io-lbl">Выход:</span> <a class="badge art" href="#art-sar-10">SAR-АРТЕФАКТ-10</a></div></div><div class="io-row"><div class="io-head"><a class="badge mod" href="#mod-sar-det-01" title="Модуль детекции изменений, гарей и фьюжна ASC + DESC">SAR-ДЕТЕКЦИЯ-01</a> <b>Модуль детекции изменений, гарей и фьюжна ASC + DESC</b> <span class="io-meta">пакет: <code>s1_change_detector</code> · требования: <code>ФТ-SAR-D5-4..7</code></span></div><div class="io-line"><span class="io-lbl">Принимает на вход:</span> <a class="badge art" href="#art-sar-10">SAR-АРТЕФАКТ-10</a> <a class="badge art" href="#art-sar-14">SAR-АРТЕФАКТ-14</a> <span class="ext-io">АРТЕФАКТ-03 Лес</span> <span class="ext-io">АРТЕФАКТ-05 FIRMS</span></div><div class="io-line"><span class="io-lbl">Выход:</span> <a class="badge art" href="#art-sar-12">SAR-АРТЕФАКТ-12</a> <a class="badge art" href="#art-sar-13">SAR-АРТЕФАКТ-13</a></div></div></div>
+<figure class="diagram" id="diag-router-fsm">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 300" width="100%">
+<style>
+  .bg { fill: #ffffff; }
+  .box { fill: #fbfaf7; stroke: #4a5159; stroke-width: 1.5; rx: 7; }
+  .b1 { fill: #eef6f1; stroke: #1d6b4f; stroke-width: 2; rx: 7; }
+  .b2 { fill: #edf4fb; stroke: #2b6cb0; stroke-width: 2; rx: 7; }
+  .b3 { fill: #fdf6e7; stroke: #b7791f; stroke-width: 2; rx: 7; }
+  .b4 { fill: #f4effb; stroke: #6b46c1; stroke-width: 2; rx: 7; }
+  .b5 { fill: #fdeeee; stroke: #c53030; stroke-width: 2; rx: 7; }
+  .grp { fill: #f7f6f2; stroke: #c5c0b5; stroke-width: 1.2; stroke-dasharray: 5 4; rx: 9; }
+  text { font-family: "Segoe UI", system-ui, Arial, sans-serif; fill: #1f2328; }
+  .t-h { font-size: 13px; font-weight: 700; }
+  .t-s { font-size: 11px; fill: #4a5159; }
+  .t-g { font-size: 11.5px; font-weight: 700; fill: #1d6b4f; text-transform: uppercase; letter-spacing: 0.4px; }
+  .t-b { font-size: 10.5px; font-weight: 700; font-family: Consolas, Menlo, monospace; fill: #1d6b4f; }
+  .t-a { font-size: 10.5px; font-weight: 700; font-family: Consolas, Menlo, monospace; fill: #9c6210; }
+  .ar { fill: none; stroke: #4a5159; stroke-width: 1.7; marker-end: url(#arr); }
+  .ar1 { fill: none; stroke: #1d6b4f; stroke-width: 1.9; marker-end: url(#arr1); }
+  .ar5 { fill: none; stroke: #c53030; stroke-width: 1.7; stroke-dasharray: 5 3; marker-end: url(#arr5); }
+</style>
+<defs>
+  <marker id="arr" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#4a5159"/></marker>
+  <marker id="arr1" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#1d6b4f"/></marker>
+  <marker id="arr5" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#c53030"/></marker>
+</defs>
+
+<rect class="bg" x="0" y="0" width="920" height="300"/>
+<rect class="b2" x="18" y="106" width="184" height="82"/>
+<text class="t-h" x="30" y="132">Новый кадр w_t</text>
+<text class="t-s" x="30" y="152">Проверка фазы сезона</text>
+<text class="t-s" x="30" y="170">и числа кадров M_pool</text>
+
+<rect class="b5" x="258" y="22" width="290" height="72"/>
+<text class="t-h" x="270" y="46">Ветка 1: Single-date (timeless)</text>
+<text class="t-s" x="270" y="64">M_pool = 1 ИЛИ мокрый снег / выброс</text>
+<text class="t-s" x="270" y="80">ИЛИ локальный флаг GLR-изменения</text>
+
+<rect class="b3" x="258" y="112" width="290" height="72"/>
+<text class="t-h" x="270" y="136">Ветка 2: Холодный старт (M = 2..4)</text>
+<text class="t-s" x="270" y="154">Подмес архива t−1 год (BWAM-Joint)</text>
+<text class="t-s" x="270" y="170">или loo_light / bwam_light без архива</text>
+
+<rect class="b1" x="258" y="202" width="290" height="72"/>
+<text class="t-h" x="270" y="226">Ветка 3: Полный режим (M ≥ 5)</text>
+<text class="t-s" x="270" y="244">RABASAR (LOO / BWAM-Joint) по</text>
+<text class="t-s" x="270" y="260">однородному стеку текущей фазы</text>
+
+<rect class="b4" x="606" y="78" width="296" height="142"/>
+<text class="t-h" x="618" y="104">Единый выходной контракт</text>
+<text class="t-b" x="618" y="124">SAR-АРТЕФАКТ-10 (xarray.Dataset)</text>
+<text class="t-s" x="618" y="146">• gamma0_vv, gamma0_vh (линейные)</text>
+<text class="t-s" x="618" y="164">• sigma_ln = sqrt(ψ₁(L_eff))</text>
+<text class="t-s" x="618" y="182">• qa_s1 (биты режима, теней, GLR)</text>
+<text class="t-s" x="618" y="200">• Инвариантность чанков ≤ 1e-5</text>
+
+<path class="ar5" d="M 202 132 L 230 132 L 230 58 L 258 58"/>
+<path class="ar" d="M 202 148 L 258 148"/>
+<path class="ar1" d="M 202 164 L 230 164 L 230 238 L 258 238"/>
+<path class="ar" d="M 548 58 L 578 58 L 578 122 L 606 122"/>
+<path class="ar" d="M 548 148 L 606 148"/>
+<path class="ar1" d="M 548 238 L 578 238 L 578 176 L 606 176"/>
+</svg>
+<figcaption>Маршрутизатор режимов обесшумливания: автоматический выбор ветки по размеру стека, фазе поверхности и локальному GLR-детектору.</figcaption>
+</figure>
+<p>Маршрутизатор гарантирует единый выходной формат вне зависимости от ветки обработки. Вместе с очищенными мощностями \(\hat\gamma^0_{\text{VV}}\) и \(\hat\gamma^0_{\text{VH}}\) каждый пиксель получает оценку остаточной лог-дисперсии \(\hat\sigma^2_{\ln} = \psi_1(\hat L_{\text{eff}})\) [Ф] и обновлённую битовую маску <code>qa_s1</code>. Веса \(w = q / \hat\sigma^2_{\ln}\) не хранятся на диске и вычисляются на лету, как в оптическом контуре.</p>
+<p>Внутри каждого орбитального трека вычисляется лог-аномалия относительно базового сезонного суперизображения: \(\Delta\gamma^0_{\text{track}} = \ln(\hat\gamma^0_t / \hat\gamma^0_{\text{base,track}})\). Признаком кандидата нарушения (гарь или сплошная рубка) служит одновременный спад \(\Delta\text{VH} \le -2.0\) дБ и \(\Delta(\text{VH}/\text{VV}) \le -0.8\) дБ [С] на двух последовательных пролётах одной орбиты либо при независимом подтверждении восходящего и нисходящего треков. Объединение ASC и DESC выполняется взвешенно с обнулением весов на пикселях <code>layover</code>, <code>radar_shadow</code> и <code>nodata</code>. Далее применяется правило площади П28 из оптического ТЗ: 8-связная компонента после морфологического замыкания на 1 пиксель должна иметь площадь не менее 20 пикселей 30 м (1.8 га). Данные FIRMS (<code>АРТЕФАКТ-05</code>) никогда не используются как автоматическая метка пикселя — только для разделения пожара от рубки и построения буфера исключения потенциальных гарей из эталонов.</p>
+</section>
+
+<section id="s1-d6" class="level2">
+<h2>Глава 6. Обучение нейросетей без утечки данных и аудит весов (SAR-КАЛИБРОВКА-02)</h2>
+<div class="io-card"><div class="io-title">Паспорт модуля: входы и выходы</div><div class="io-row"><div class="io-head"><a class="badge mod" href="#mod-sar-kal-02" title="Модуль обучения нейросетей без утечки данных">SAR-КАЛИБРОВКА-02</a> <b>Модуль обучения нейросетей без утечки данных</b> <span class="io-meta">пакет: <code>s1_dl_trainer</code> · требования: <code>ФТ-SAR-D6-1..5</code></span></div><div class="io-line"><span class="io-lbl">Принимает на вход:</span> <span class="ext-io">8 внешних реальных стеков S1 RTC (> 200 км от теста)</span></div><div class="io-line"><span class="io-lbl">Выход:</span> <a class="badge art" href="#art-sar-15">SAR-АРТЕФАКТ-15</a></div></div></div>
+<div class="opener"><div class="op-title">Проблема → цель → путь</div><div class="pgw-grid"><div class="pgw-card"><div class="pgw-h">Проблема</div><p>Обучение нейросетей на самих тестовых полигонах давало скрытое переобучение, а обучение на чисто синтетических текстурах приводило к акварельному размыванию реального радара.</p></div><div class="pgw-card"><div class="pgw-h">Что хотим</div><p>Обучить все 11 DL-архитектур на реальной физике Sentinel-1 RTC с гарантированным нулевым пересечением тестовых площадок и полной инвариантностью к масштабу яркости.</p></div><div class="pgw-card"><div class="pgw-h">Как придём</div><ol class="pgw-steps"><li>собрать 8 независимых реальных стеков S1 RTC с программной проверкой дистанции > 200 км</li><li>построить для каждой даты median-LOO цель нативного разрешения 10 м без пространственного мыла</li><li>выровнять нормализацию: деление на mean(I) без усечения p99.5 + log_mean центрирование</li><li>инферировать тайлами 256×256 с перекрытием 32 пикс. и 2D-окном Ханна</li></ol></div></div><p>Аудит выявил сразу четыре источника деградации старых весов: утечка train = test, усечение p99.5, двойное включение spring в многовременную цель и вырождение gamma_mle при совпадении цели со входом. В коммите dd86968 все 11 чекпоинтов переобучены заново по чистому протоколу.</p></div>
+<h3>Восемь географически изолированных обучающих полигонов (<code>download_external_train_s1.py</code>)</h3>
+<p>До начала загрузки выполняется программная проверка гаверсинусной дистанции между каждым обучающим и каждым из 8 тестовых полигонов — порог строго больше 200 км. Для каждого полигона загружается до 12 летних дат (июнь–август 2023–2024) строго одной относительной орбиты в размере 512×512:</p>
+<table>
+<thead><tr><th>Полигон обучения</th><th>Координаты bbox (lon/lat)</th><th>Класс подстилающей поверхности</th></tr></thead>
+<tbody>
+<tr><td><code>paris_urban</code></td><td><code>[2.28, 48.81, 2.38, 48.88]</code></td><td>Плотная европейская застройка, река, мосты</td></tr>
+<tr><td><code>helsinki_forest</code></td><td><code>[24.85, 60.35, 24.97, 60.43]</code></td><td>Бореальный хвойный лес, озёра, просеки</td></tr>
+<tr><td><code>bavaria_forest_agri</code></td><td><code>[11.40, 48.00, 11.50, 48.07]</code></td><td>Смешанный лес, поля, пригород</td></tr>
+<tr><td><code>po_valley_agri</code></td><td><code>[9.50, 45.10, 9.60, 45.17]</code></td><td>Интенсивное земледелие, каналы, лесополосы</td></tr>
+<tr><td><code>alps_bernese</code></td><td><code>[8.18, 46.65, 8.28, 46.72]</code></td><td>Высокогорный рельеф, хребты, долины</td></tr>
+<tr><td><code>kazan_volga</code></td><td><code>[48.98, 55.73, 49.10, 55.80]</code></td><td>Город, крупная река, мосты, прибрежный лес</td></tr>
+<tr><td><code>madrid_steppe</code></td><td><code>[-3.50, 40.15, -3.40, 40.22]</code></td><td>Полупустыня, сухие холмы, редкие дороги</td></tr>
+<tr><td><code>gdansk_coast</code></td><td><code>[18.58, 54.44, 18.70, 54.51]</code></td><td>Морская акватория, порт, суда, береговая линия</td></tr>
+</tbody>
+</table>
+<p>Обучение на паре «одна реальная дата → медиана остальных 9–11 дат той же орбиты (median-LOO)» сохраняет 100% реальной корреляции PSF Sentinel-1 RTC и 100% мелкой текстуры 10 м без синтетического размытия. В моделях <code>models.py</code> введено центрирование <code>log_mean</code>, что делает выход инвариантным к глобальному масштабу сцены и доле nodata, а загрузка весов выполняется строго с <code>weights_only=True</code>.</p>
+</section>
+
+<section id="s1-d7" class="level2">
+<h2>Глава 7. Результаты на 8 полигонах и верификация экспериментов E1–E8</h2>
+<div class="io-card"><div class="io-title">Паспорт модуля: входы и выходы</div><div class="io-row"><div class="io-head"><a class="badge mod" href="#mod-sar-kal-01" title="Сводная верификация 49 методов и экспериментов E1–E8">SAR-КАЛИБРОВКА-01</a> <b>Сводная верификация 49 методов и экспериментов E1–E8</b> <span class="io-meta">пакет: <code>s1_quality_eval</code> · требования: <code>ФТ-SAR-D1-*, НФТ-SAR-*</code></span></div><div class="io-line"><span class="io-lbl">Принимает на вход:</span> <a class="badge art" href="#art-sar-02">SAR-АРТЕФАКТ-02</a> <a class="badge art" href="#art-sar-15">SAR-АРТЕФАКТ-15</a></div><div class="io-line"><span class="io-lbl">Выход:</span> <a class="badge art" href="#art-sar-16">SAR-АРТЕФАКТ-16</a></div></div></div>
+<figure><img src="figures/fig03_single_vs_multitemp_49_benchmark.png" alt="Рис. 8. Итоговое распределение 48 методов (без взорвавшегося rpca_sparse) в координатах Судья 2 против Судьи 1 (слева) и парные VV/VH ошибки топ-12 методов со статусом PASS (справа)." /><figcaption>Рис. 8. Итоговое распределение 48 методов (без взорвавшегося rpca_sparse) в координатах Судья 2 против Судьи 1 (слева) и парные VV/VH ошибки топ-12 методов со статусом PASS (справа).</figcaption></figure>
+
+<h3>Посценные лидеры со статусом PASS (односнимочные против многовременных)</h3>
+<table><thead><tr><th>Полигон</th><th>Raw VV / VH</th><th>Лидер 1d (PASS)</th><th>1d J2 VV / VH</th><th>1d \(S_1\)</th><th>Лидер MT (PASS)</th><th>MT J2 VV / VH</th><th>MT \(S_1\)</th></tr></thead><tbody><tr><td><code>benevento</code></td><td>50.8% / 46.8%</td><td><code>cascade_ftv_resnet</code></td><td>28.33% / 25.93%</td><td>0.594</td><td><code>cascade_tau_v_p</code></td><td>34.43% / 28.32%</td><td>0.500</td></tr><tr><td><code>rome</code></td><td>46.7% / 42.5%</td><td><code>yolo26_n</code></td><td>41.87% / 35.11%</td><td>0.451</td><td><code>rabasar_dl</code></td><td>35.11% / 28.89%</td><td>0.696</td></tr><tr><td><code>serre_poncon</code></td><td>53.3% / 49.9%</td><td><code>cascade_ftv_resnet</code></td><td>35.75% / 28.84%</td><td>0.585</td><td><code>rabasar_dl</code></td><td>36.85% / 32.55%</td><td>0.695</td></tr><tr><td><code>forest</code></td><td>59.1% / 61.7%</td><td><code>cascade_ftv_resnet</code></td><td>33.53% / 33.64%</td><td>0.619</td><td><code>cascade_tau_v_p</code></td><td>41.57% / 45.16%</td><td>0.498</td></tr><tr><td><code>city</code></td><td>80.8% / 54.0%</td><td><code>cascade_ftv_resnet</code></td><td>66.61% / 43.70%</td><td>0.560</td><td><code>rabasar_dl</code></td><td>66.81% / 40.23%</td><td>0.645</td></tr><tr><td><code>water</code></td><td>50.2% / 42.7%</td><td><code>restormer</code></td><td>40.67% / 27.83%</td><td>0.634</td><td><code>rabasar_dl</code></td><td>40.39% / 27.06%</td><td>0.792</td></tr><tr><td><code>desert</code></td><td>90.2% / 88.5%</td><td><code>cascade_ftv_resnet</code></td><td>69.81% / 67.07%</td><td>0.554</td><td><code>cascade_tau_v_p</code></td><td>76.86% / 74.81%</td><td>0.509</td></tr><tr><td><code>mountain</code></td><td>76.4% / 110.6%</td><td><code>wavelet_bayes</code></td><td>69.23% / 105.06%</td><td>0.574</td><td><code>cascade_tau_v_mulog</code></td><td>71.98% / 108.85%</td><td>0.440</td></tr></tbody></table>
+<figure><img src="figures/fig05_per_scene_heatmap.png" alt="Рис. 9. Посценная матрица Судьи 2 VV RMSE (%) и прохождения Судьи 1 (✓ = PASS) по 12 ключевым кандидатам и сырому входу на всех 8 единоорбитных полигонах." /><figcaption>Рис. 9. Посценная матрица Судьи 2 VV RMSE (%) и прохождения Судьи 1 (✓ = PASS) по 12 ключевым кандидатам и сырому входу на всех 8 единоорбитных полигонах.</figcaption></figure>
+
+<h3>Сводка верификационных экспериментов E1–E8</h3>
+<table>
+<thead><tr><th>Тест</th><th>Проверяемая гипотеза</th><th>Измеренный результат</th><th>Инженерное решение</th></tr></thead>
+<tbody>
+<tr><td><code>E1</code></td><td>Калибровка критерия двух дат по \(2\psi_1(L)\)</td><td>Синтетика \(L=7\): теор. дисперсия 0.30748, факт 0.30712, rejection rate при \(\alpha=0.01\) ровно 1.000%; реальный лес — 1.01%.</td><td>Критерий стабильности и оценка \(\hat L\) по паре дат математически калиброваны.</td></tr>
+<tr><td><code>E2</code></td><td>Устойчивость линейного и логарифмического Судьи 2</td><td>Линейный риск между сезонами инвертирует рейтинг (\(\tau = -0.9444\)); логарифмический устойчив на одном витке (\(\tau = +0.8667\)).</td><td>Линейный риск исключён; в контуре остаётся только логарифмический Судья 2.</td></tr>
+<tr><td><code>E3</code></td><td>Монотонность знаковой невязки \(\Delta\rho = \hat\rho_r(1) - \rho_S\)</td><td>На окнах Boxcar 3…31 \(\Delta\rho\) строго монотонен (−0.2148 → −0.0019 → +0.0219); модуль Moran's I немонотонен.</td><td>В Судье 1 используется знаковая невязка относительно эмпирической \(\hat\rho_S\).</td></tr>
+<tr><td><code>E4</code></td><td>Согласие метрик с истинной ошибкой и мощность Судьи 1</td><td>Судья 2 даёт \(\tau = +0.9744\) (\(p = 4.18\times 10^{-9}\)); ENL (+0.1282), EPI (−0.2308), |Moran| (−0.5128) не согласованы. При \(N=65\,536\) t-тест бракует оракул при 0.003 дБ.</td><td>Ранжирование только по Судье 2; Судья 1 переведён с p-value на пороги величины эффекта.</td></tr>
+<tr><td><code>E5</code></td><td>Повторяемость мелкой структуры по орбитам</td><td>Один виток: корреляция невязок 0.121; противоположные витки (разворот ~160°): 0.004.</td><td>Запрет смешения орбит в Судье 2 и суперизображении RABASAR.</td></tr>
+<tr><td><code>E6</code></td><td>Радиометрический диапазон Sentinel-1 RTC</td><td>Нет усечения хвостов: вода до \(10^{-5}\), металлические цели до \(\sim 25.0\).</td><td>Отказ от клиппинга p99.5 и 0 дБ во всём коде и обучении DL.</td></tr>
+<tr><td><code>E7</code></td><td>Сплошная вырубка −6.5 дБ в серии из 12 дат</td><td>Простое среднее MSE 1.5923, Quegan–Yu 0.1412, нормированный TAU-V 0.0894.</td><td>Обязательная локальная нормировка и попиксельный тест изменений (GLR / порог).</td></tr>
+<tr><td><code>E8</code></td><td>Низкосигнальные зоны (вода, тени)</td><td>Рост \(L_{\text{eff}}\) с 4.4 до 80 поднимает SNR с 6.4 дБ до 19.0 дБ, разделяя берег и суда.</td><td>Подтверждена ценность временного накопления на низком сигнале при маскировании NESZ.</td></tr>
+</tbody>
+</table>
+
+<details class="deep">
+<summary>Полная сводная таблица всех 49 методов бенчмарка (8 единоорбитных полигонов, коммит dd86968)</summary>
+<div class="deep-body">
+<p>Сортировка соответствует <code>benchmark_sorting.py</code>: сначала тир вердикта Судьи 1 (<code>PASS &lt; MIXED &lt; прочие &lt; RATIO_EXPLODE/NAN_OUTPUT</code>), внутри тира — рост среднего \(\operatorname{MSE}_{\ln}\) по 8 полигонам.</p>
+<table><thead><tr><th>#</th><th>Идентификатор</th><th>Режим</th><th>Судья 1</th><th>\(S_1\)</th><th>\(\operatorname{MSE}_{\ln}\)</th><th>J2 VV</th><th>J2 VH</th><th>ENL</th><th>EPI</th><th>Bias VV</th><th>\(\Delta\rho\)</th><th>мс</th></tr></thead><tbody><tr><td>1</td><td><code>cascade_ftv_resnet</code></td><td>1d</td><td><span class="statusok">PASS</span> (8/8)</td><td>0.575</td><td>0.2890</td><td>50.77%</td><td>47.95%</td><td>128.1</td><td>0.449</td><td>-0.328</td><td>-0.031</td><td>253.9</td></tr><tr><td>2</td><td><code>rabasar_dl</code></td><td>MT</td><td><span class="statusok">PASS</span> (8/8)</td><td>0.689</td><td>0.2905</td><td>51.10%</td><td>49.15%</td><td>14.7</td><td>0.723</td><td>-0.003</td><td>-0.050</td><td>329.7</td></tr><tr><td>3</td><td><code>cascade_bilateral_ftv_bilateral</code></td><td>1d</td><td><span class="statusok">PASS</span> (7/8)</td><td>0.528</td><td>0.2979</td><td>52.15%</td><td>49.23%</td><td>46.1</td><td>0.440</td><td>-0.143</td><td>-0.112</td><td>136.1</td></tr><tr><td>4</td><td><code>cf_nls_yj</code></td><td>1d</td><td><span class="statusok">PASS</span> (5/8)</td><td>0.462</td><td>0.3014</td><td>52.31%</td><td>49.50%</td><td>38.8</td><td>0.712</td><td>-0.204</td><td>-0.135</td><td>1599.7</td></tr><tr><td>5</td><td><code>mer_gammamle</code></td><td>1d</td><td><span class="statusok">PASS</span> (7/8)</td><td>0.498</td><td>0.3041</td><td>52.34%</td><td>49.83%</td><td>62.3</td><td>0.706</td><td>-0.263</td><td>-0.089</td><td>159.1</td></tr><tr><td>6</td><td><code>yolo26_n</code></td><td>1d</td><td><span class="statusok">PASS</span> (7/8)</td><td>0.517</td><td>0.3049</td><td>52.64%</td><td>49.84%</td><td>67.6</td><td>0.720</td><td>-0.174</td><td>-0.093</td><td>57.2</td></tr><tr><td>7</td><td><code>mer_dense</code></td><td>1d</td><td><span class="statusok">PASS</span> (6/8)</td><td>0.502</td><td>0.3084</td><td>52.81%</td><td>50.03%</td><td>72.6</td><td>0.714</td><td>-0.192</td><td>-0.105</td><td>160.0</td></tr><tr><td>8</td><td><code>mer_res</code></td><td>1d</td><td><span class="statusok">PASS</span> (6/8)</td><td>0.479</td><td>0.3088</td><td>52.94%</td><td>49.83%</td><td>76.3</td><td>0.716</td><td>-0.192</td><td>-0.122</td><td>175.5</td></tr><tr><td>9</td><td><code>mer_blind</code></td><td>1d</td><td><span class="statusok">PASS</span> (6/8)</td><td>0.503</td><td>0.3120</td><td>53.37%</td><td>50.35%</td><td>50.4</td><td>0.641</td><td>-0.220</td><td>-0.078</td><td>68.7</td></tr><tr><td>10</td><td><code>mer_extremedeep</code></td><td>1d</td><td><span class="statusok">PASS</span> (6/8)</td><td>0.494</td><td>0.3122</td><td>52.91%</td><td>50.39%</td><td>56.0</td><td>0.751</td><td>-0.245</td><td>-0.091</td><td>436.9</td></tr><tr><td>11</td><td><code>mer_base</code></td><td>1d</td><td><span class="statusok">PASS</span> (6/8)</td><td>0.474</td><td>0.3123</td><td>53.34%</td><td>50.31%</td><td>69.0</td><td>0.751</td><td>-0.218</td><td>-0.116</td><td>64.6</td></tr><tr><td>12</td><td><code>mer_cbam</code></td><td>1d</td><td><span class="statusok">PASS</span> (5/8)</td><td>0.457</td><td>0.3123</td><td>53.28%</td><td>49.97%</td><td>38.6</td><td>0.748</td><td>-0.169</td><td>-0.135</td><td>119.8</td></tr><tr><td>13</td><td><code>quegan_yu</code></td><td>MT</td><td><span class="statusok">PASS</span> (8/8)</td><td>0.573</td><td>0.3136</td><td>53.38%</td><td>51.39%</td><td>12.8</td><td>0.810</td><td>-0.004</td><td>-0.088</td><td>130.1</td></tr><tr><td>14</td><td><code>rpn_trigamma</code></td><td>1d</td><td><span class="statusok">PASS</span> (8/8)</td><td>0.669</td><td>0.3159</td><td>54.00%</td><td>51.58%</td><td>43.9</td><td>0.624</td><td>-0.112</td><td>-0.056</td><td>240.0</td></tr><tr><td>15</td><td><code>wavelet_bayes</code></td><td>1d</td><td><span class="statusok">PASS</span> (8/8)</td><td>0.625</td><td>0.3168</td><td>54.04%</td><td>51.85%</td><td>97.1</td><td>0.303</td><td>+0.103</td><td>+0.038</td><td>897.6</td></tr><tr><td>16</td><td><code>resnet</code></td><td>1d</td><td><span class="statusok">PASS</span> (6/8)</td><td>0.510</td><td>0.3171</td><td>53.41%</td><td>50.73%</td><td>48.9</td><td>0.721</td><td>-0.197</td><td>-0.080</td><td>191.7</td></tr><tr><td>17</td><td><code>restormer</code></td><td>1d</td><td><span class="statusok">PASS</span> (5/8)</td><td>0.477</td><td>0.3175</td><td>53.49%</td><td>50.09%</td><td>48.4</td><td>0.709</td><td>-0.197</td><td>-0.115</td><td>312.8</td></tr><tr><td>18</td><td><code>yolo26_s</code></td><td>1d</td><td><span class="statusok">PASS</span> (6/8)</td><td>0.488</td><td>0.3190</td><td>53.92%</td><td>51.21%</td><td>57.9</td><td>0.718</td><td>-0.108</td><td>-0.115</td><td>93.4</td></tr><tr><td>19</td><td><code>cascade_tau_v_mulog</code></td><td>MT</td><td><span class="statusok">PASS</span> (8/8)</td><td>0.511</td><td>0.3197</td><td>54.05%</td><td>51.08%</td><td>13.7</td><td>0.766</td><td>-0.006</td><td>-0.114</td><td>4001.8</td></tr><tr><td>20</td><td><code>cascade_tau_v_srad</code></td><td>MT</td><td><span class="statusok">PASS</span> (8/8)</td><td>0.510</td><td>0.3226</td><td>54.41%</td><td>51.41%</td><td>12.4</td><td>0.815</td><td>-0.050</td><td>-0.113</td><td>1151.4</td></tr><tr><td>21</td><td><code>boxcar</code></td><td>1d</td><td><span class="statusok">PASS</span> (5/8)</td><td>0.490</td><td>0.3306</td><td>55.43%</td><td>52.89%</td><td>27.2</td><td>0.462</td><td>-0.212</td><td>-0.131</td><td>17.5</td></tr><tr><td>22</td><td><code>tau_v</code></td><td>MT</td><td><span class="statusok">PASS</span> (8/8)</td><td>0.506</td><td>0.3383</td><td>55.88%</td><td>53.04%</td><td>10.2</td><td>0.863</td><td>-0.006</td><td>-0.116</td><td>120.0</td></tr><tr><td>23</td><td><code>median</code></td><td>1d</td><td><span class="statusok">PASS</span> (4/8)</td><td>0.464</td><td>0.3460</td><td>56.26%</td><td>53.89%</td><td>25.8</td><td>0.380</td><td>+0.313</td><td>-0.127</td><td>435.9</td></tr><tr><td>24</td><td><code>cascade_tau_v_p</code></td><td>MT</td><td><span class="statuspart">MIXED</span> (4/8)</td><td>0.473</td><td>0.2934</td><td>51.64%</td><td>48.58%</td><td>26.1</td><td>0.610</td><td>-0.130</td><td>-0.150</td><td>817.3</td></tr><tr><td>25</td><td><code>kuan</code></td><td>1d</td><td><span class="statuspart">MIXED</span> (4/8)</td><td>0.467</td><td>0.3039</td><td>52.79%</td><td>50.28%</td><td>27.3</td><td>0.564</td><td>-0.183</td><td>-0.148</td><td>59.0</td></tr><tr><td>26</td><td><code>lee</code></td><td>1d</td><td><span class="statusbad">UNDER_SMOOTH</span> (2/8)</td><td>0.455</td><td>0.3050</td><td>52.78%</td><td>50.21%</td><td>27.2</td><td>0.592</td><td>-0.151</td><td>-0.159</td><td>59.1</td></tr><tr><td>27</td><td><code>cascade_ftv_bilateral</code></td><td>1d</td><td><span class="statusbad">UNDER_SMOOTH</span> (2/8)</td><td>0.457</td><td>0.3073</td><td>52.93%</td><td>50.24%</td><td>31.0</td><td>0.513</td><td>-0.053</td><td>-0.162</td><td>99.2</td></tr><tr><td>28</td><td><code>frost</code></td><td>1d</td><td><span class="statusbad">UNDER_SMOOTH</span> (2/8)</td><td>0.434</td><td>0.3075</td><td>53.02%</td><td>50.47%</td><td>25.4</td><td>0.581</td><td>-0.161</td><td>-0.177</td><td>369.9</td></tr><tr><td>29</td><td><code>enhanced_lee</code></td><td>1d</td><td><span class="statusbad">UNDER_SMOOTH</span> (2/8)</td><td>0.460</td><td>0.3096</td><td>53.14%</td><td>50.50%</td><td>27.7</td><td>0.587</td><td>-0.123</td><td>-0.160</td><td>76.9</td></tr><tr><td>30</td><td><code>enhanced_frost</code></td><td>1d</td><td><span class="statusbad">UNDER_SMOOTH</span> (2/8)</td><td>0.450</td><td>0.3121</td><td>53.36%</td><td>50.68%</td><td>27.8</td><td>0.591</td><td>-0.109</td><td>-0.170</td><td>462.9</td></tr><tr><td>31</td><td><code>tau_p</code></td><td>1d</td><td><span class="statusbad">UNDER_SMOOTH</span> (0/8)</td><td>0.389</td><td>0.3154</td><td>53.90%</td><td>51.30%</td><td>22.7</td><td>0.603</td><td>-0.187</td><td>-0.218</td><td>718.9</td></tr><tr><td>32</td><td><code>ppb_gamma</code></td><td>1d</td><td><span class="statusbad">UNDER_SMOOTH</span> (0/8)</td><td>0.389</td><td>0.3166</td><td>53.92%</td><td>51.28%</td><td>22.9</td><td>0.649</td><td>-0.151</td><td>-0.220</td><td>2870.4</td></tr><tr><td>33</td><td><code>sd_nagao</code></td><td>1d</td><td><span class="statusbad">UNDER_SMOOTH</span> (0/8)</td><td>0.385</td><td>0.3175</td><td>54.17%</td><td>51.69%</td><td>20.2</td><td>0.610</td><td>-0.226</td><td>-0.216</td><td>26.0</td></tr><tr><td>34</td><td><code>guided_nlm</code></td><td>1d</td><td><span class="statusbad">UNDER_SMOOTH</span> (0/8)</td><td>0.342</td><td>0.3250</td><td>54.75%</td><td>52.15%</td><td>19.6</td><td>0.665</td><td>-0.156</td><td>-0.273</td><td>779.4</td></tr><tr><td>35</td><td><code>sdd_ql</code></td><td>1d</td><td><span class="statusbad">UNDER_SMOOTH</span> (0/8)</td><td>0.344</td><td>0.3254</td><td>54.98%</td><td>52.53%</td><td>16.7</td><td>0.706</td><td>-0.300</td><td>-0.235</td><td>1436.0</td></tr><tr><td>36</td><td><code>gamma_map</code></td><td>1d</td><td><span class="statusbad">UNDER_SMOOTH</span> (1/8)</td><td>0.429</td><td>0.3269</td><td>54.61%</td><td>51.71%</td><td>27.4</td><td>0.642</td><td>-0.014</td><td>-0.185</td><td>89.4</td></tr><tr><td>37</td><td><code>joint_ftv</code></td><td>1d</td><td><span class="statusbad">UNDER_SMOOTH</span> (0/8)</td><td>0.396</td><td>0.3272</td><td>54.64%</td><td>52.38%</td><td>20.1</td><td>0.630</td><td>+0.000</td><td>-0.201</td><td>67.5</td></tr><tr><td>38</td><td><code>bilateral</code></td><td>1d</td><td><span class="statusbad">UNDER_SMOOTH</span> (0/8)</td><td>0.299</td><td>0.3417</td><td>56.31%</td><td>53.95%</td><td>13.8</td><td>0.767</td><td>-0.198</td><td>-0.313</td><td>37.6</td></tr><tr><td>39</td><td><code>j_inv_lee</code></td><td>1d</td><td><span class="statusbad">UNDER_SMOOTH</span> (2/8)</td><td>0.469</td><td>0.3432</td><td>56.27%</td><td>53.48%</td><td>28.6</td><td>0.486</td><td>+0.036</td><td>-0.165</td><td>280.4</td></tr><tr><td>40</td><td><code>mulog_tv</code></td><td>1d</td><td><span class="statusbad">UNDER_SMOOTH</span> (0/8)</td><td>0.341</td><td>0.3466</td><td>56.44%</td><td>54.28%</td><td>15.3</td><td>0.699</td><td>+0.013</td><td>-0.255</td><td>4706.6</td></tr><tr><td>41</td><td><code>srad</code></td><td>1d</td><td><span class="statusbad">IDENTITY_DEGEN</span> (0/8)</td><td>0.264</td><td>0.3676</td><td>58.56%</td><td>56.65%</td><td>9.8</td><td>0.876</td><td>-0.123</td><td>-0.363</td><td>1570.6</td></tr><tr><td>42</td><td><code>dpad</code></td><td>1d</td><td><span class="statusbad">IDENTITY_DEGEN</span> (0/8)</td><td>0.268</td><td>0.3683</td><td>58.63%</td><td>56.79%</td><td>9.4</td><td>0.879</td><td>-0.127</td><td>-0.353</td><td>1103.2</td></tr><tr><td>43</td><td><code>rpca_ialm</code></td><td>1d</td><td><span class="statusbad">BIAS_FAIL</span> (3/8)</td><td>0.376</td><td>0.3698</td><td>59.00%</td><td>57.02%</td><td>10.0</td><td>0.658</td><td>-0.826</td><td>+0.037</td><td>6786.5</td></tr><tr><td>44</td><td><code>aitv_sar</code></td><td>1d</td><td><span class="statusbad">IDENTITY_DEGEN</span> (0/8)</td><td>0.264</td><td>0.3718</td><td>58.98%</td><td>57.09%</td><td>9.9</td><td>0.868</td><td>-0.146</td><td>-0.351</td><td>82.7</td></tr><tr><td>45</td><td><code>gr2r_gamma</code></td><td>1d</td><td><span class="statusbad">UNDER_SMOOTH</span> (0/8)</td><td>0.204</td><td>0.3732</td><td>59.29%</td><td>57.92%</td><td>7.8</td><td>0.667</td><td>+0.026</td><td>-0.598</td><td>1058.0</td></tr><tr><td>46</td><td><code>gli_rtde</code></td><td>1d</td><td><span class="statusbad">IDENTITY_DEGEN</span> (0/8)</td><td>0.285</td><td>0.3827</td><td>59.84%</td><td>57.82%</td><td>9.3</td><td>0.766</td><td>-0.103</td><td>-0.331</td><td>68.1</td></tr><tr><td>47</td><td><code>dir_kuan</code></td><td>1d</td><td><span class="statusbad">UNDER_SMOOTH</span> (0/8)</td><td>0.233</td><td>0.3937</td><td>60.83%</td><td>58.93%</td><td>9.4</td><td>0.887</td><td>-0.049</td><td>-0.475</td><td>450.6</td></tr><tr><td>48</td><td><code>raw</code></td><td>1d</td><td><span class="statusbad">IDENTITY_DEGEN</span> (0/8)</td><td>0.117</td><td>0.4267</td><td>63.45%</td><td>62.08%</td><td>6.7</td><td>1.000</td><td>+0.000</td><td>-0.687</td><td>0.9</td></tr><tr><td>49</td><td><code>rpca_sparse</code></td><td>1d</td><td><span class="statusbad">RATIO_EXPLODE</span> (0/8)</td><td>0.000</td><td>190.4344</td><td>1370.23%</td><td>1201.55%</td><td>0.1</td><td>0.606</td><td>+69.508</td><td>-0.390</td><td>6639.6</td></tr></tbody></table>
+</div>
+</details>
+</section>
+
+<section id="s1-d8" class="level2">
+<h2>Глава 8. Реестр чисел, риски и источники (SAR-ОРКЕСТРАТОР-01)</h2>
+<h3>Реестр параметров и констант SAR-контура</h3>
+<table>
+<thead><tr><th>Параметр</th><th>Значение / формула</th><th>Метка</th><th>Единицы</th><th>Где используется</th></tr></thead>
+<tbody>
+<tr><td>Порог валидности <code>SAR_NODATA_EPS</code></td><td><code>1e-5</code></td><td><b>[С]</b></td><td>линейная мощность</td><td>Маскирование краёв полосы до всех операций</td></tr>
+<tr><td>Лог-смещение гамма-спекла</td><td>\(\psi(\hat L) - \ln \hat L\)</td><td><b>[Ф]</b></td><td>неперы</td><td>Поправка среднего в Судье 2 и лог-фильтрах</td></tr>
+<tr><td>Лог-дисперсия гамма-спекла</td><td>\(\psi_1(\hat L)\)</td><td><b>[Ф]</b></td><td>непер²</td><td>Коридор Судьи 1, Судья 2, выход \(\hat\sigma^2_{\ln}\)</td></tr>
+<tr><td>Число взглядов \(\hat L\)</td><td>Обращение IQR через \(\operatorname{Beta}(L, L)\)</td><td><b>[Э]</b></td><td>безразм.</td><td>Паспорт сцены (4.76–6.15 на стабильных полигонах)</td></tr>
+<tr><td>Автокорреляция спекла \(\hat\rho_S(1)\)</td><td>Минимум по топ-8 патчам 32×32</td><td><b>[Э]</b></td><td>[0, 0.85]</td><td>Цель для \(\Delta\rho\) (0.650–0.719 на RTC)</td></tr>
+<tr><td>Допуск смещения Судьи 1</td><td>\(|\text{Bias}_r| \le 0.50\)</td><td><b>[С]</b></td><td>дБ</td><td>Отсев <code>BIAS_FAIL</code></td></tr>
+<tr><td>Допуск корреляции остатка \(\Delta\rho\)</td><td>\([-0.15,\; +0.10]\)</td><td><b>[С]</b></td><td>безразм.</td><td>Отсев <code>UNDER_SMOOTH</code> / <code>OVER_SMOOTH</code></td></tr>
+<tr><td>Допуск дисперсии остатка</td><td>\([0.10,\; 2.0]\cdot\psi_1(\hat L)\)</td><td><b>[С]</b></td><td>непер²</td><td>Отсев <code>IDENTITY_DEGEN</code> / <code>OVER_SMOOTH</code></td></tr>
+<tr><td>Порог погодного выброса кадра</td><td>\(|\Delta\operatorname{med}(\text{VH})| > 1.5\)</td><td><b>[С]</b></td><td>дБ</td><td>Исключение заморозков/ливней из пула \(s(p)\)</td></tr>
+<tr><td>Порог холодного старта / полных оборотов</td><td>\(M = 2\dots 4\) / \(M \ge 8\)</td><td><b>[Ф]+[С]</b></td><td>кадры</td><td>Подключение <code>loo_light</code> и архива \(t-1\)</td></tr>
+<tr><td>Порог кандидата гари SAR</td><td>\(\Delta\text{VH} \le -2.0\) и \(\Delta(\text{VH}/\text{VV}) \le -0.8\)</td><td><b>[С]</b></td><td>дБ</td><td>Всепогодный детектор нарушений</td></tr>
+<tr><td>Минимальная площадь события (П28)</td><td>20 пикселей 30 м (1.8 га)</td><td><b>[С]</b></td><td>пикс. / га</td><td>Фильтр 8-связных компонент после замыкания 1 пикс.</td></tr>
+<tr><td>Тайлинг DL и гало чанков</td><td>256×256, overlap ≥ 32, 2D-окно Ханна</td><td><b>[С]</b></td><td>пикс.</td><td>Инвариантность чанков <code>map_overlap</code> ≤ \(10^{-5}\)</td></tr>
+</tbody>
+</table>
+
+<h3>Ограничения, риски и меры контроля</h3>
+<table>
+<thead><tr><th>Риск</th><th>Физическая или инженерная причина</th><th>Мера контроля в контуре</th></tr></thead>
+<tbody>
+<tr><td>Остаточные сдвиги на крутых склонах</td><td>Погрешность ЦМР GLO-30 при RTC-проекции размывает края в многовременных фильтрах на <code>mountain</code>.</td><td>Маска <code>layover/shadow</code>, контроль локального угла падения и фьюжн ASC + DESC с обнулением теневых склонов.</td></tr>
+<tr><td>Замыливание свежей гари архивом</td><td>Прошлогодний здоровый лес в суперизображении приглушает перепад −3 дБ.</td><td>Патчевая GLR-статистика с множителем \(N_{\text{eff}}\) (вес архива &lt; 0.2 на гари) и локальный фоллбэк на <code>single_date</code> + флаг П24 в архиве.</td></tr>
+<tr><td>Утечка тестовых данных при переобучении DL</td><td>Случайное попадание целевых тайлов в обучение завышает метрики на тесте и ломает обобщение.</td><td>Программный барьер дистанции &gt; 200 км в <code>download_external_train_s1.py</code> и фиксация <code>eval_provenance.json</code>.</td></tr>
+<tr><td>Замедление CPU-фильтров на полных тайлах</td><td>Нелокальные и итерационные фильтры (<code>cf_nls_yj</code> 1.6 с, <code>mulog_tv</code> 4.7 с) дороги на CPU.</td><td>Штатная ветка RABASAR + <code>SD-Nagao</code> (26 мс) / <code>rpn_trigamma</code> / <code>yolo26_n</code> (57 мс на GPU) укладывается в оперативный бюджет.</td></tr>
+</tbody>
+</table>
+
+<h3>Источники</h3>
+<ol>
+<li>Zhao W., Deledalle C.-A., Denis L., Maître H., Nicolas J.-M., Tupin F. <i>Ratio-Based Multitemporal SAR Images Denoising: RABASAR.</i> IEEE TGRS, 2019.</li>
+<li>Meraoumia I., Dalsasso E., Denis L., Tupin F. <i>Multitemporal SAR Image Despeckling with Self-Supervised Deep Learning (RABASAR-DL).</i> IGARSS 2022, <code>arXiv:2207.11111</code>.</li>
+<li>Dalsasso E., Denis L., Tupin F. <i>As If by Magic: Self-Supervised Training of Deep Despeckling Networks with MERLIN.</i> IEEE TGRS, 2022.</li>
+<li>Quegan S., Yu J. J. <i>Filtering of Multichannel SAR Images.</i> IEEE TGRS, 2001.</li>
+<li>Polzehl J., Spokoiny V. <i>Propagation-Separation Approach for Local Likelihood Estimation.</i> Probability Theory and Related Fields, 2006 (основа <code>TAU-P</code>).</li>
+<li>Argenti F., Lapini A., Bianchi T., Alparone L. <i>A Tutorial on Speckle Reduction in Synthetic Aperture Radar Images.</i> IEEE GRSM, 2013.</li>
+<li>Gomez L., Ospina R., Frery A. C. <i>Unassisted Quantitative Evaluation of Despeckling Filters.</i> Remote Sensing, 2017.</li>
+<li>Shamsoddini A., Trinder J. C. <i>Image Texture Preservation in Speckle Noise Suppression (SMPI).</i> ISPRS, 2010.</li>
+<li>Wang Z., Bovik A. C., Sheikh H. R., Simoncelli E. P. <i>Image Quality Assessment: From Error Visibility to Structural Similarity (SSIM).</i> IEEE TIP, 2004.</li>
+<li>ESA Sentinel-1 Product Definition &amp; IW GRD Technical Guide (номинальные параметры IW1–IW3, окно Хэмминга, NESZ).</li>
+</ol>
+</section>
+</section>
+
+
+<section id="part-3" class="level1">
+<h1>Часть 3. Карта бэклога задач (проект Data) и приёмка</h1>
+<p>Задачи разбиты в порядке физических зависимостей. Начинать детекцию гарей или многовременную фильтрацию до строгой изоляции орбит и маскирования теней запрещено.</p>
+
+<section id="r1" class="level2">
+<h2>Р.1 DATA-SAR-01: Строгое разделение потоков S1 RTC по орбитальным трекам (P0)</h2>
+<div class="task-card"><table><tr><th>Суть</th><td>Исключить любое смешение разных относительных орбит и противоположных направлений (ASC/DESC) в загрузке и кэше Sentinel-1 RTC.</td></tr><tr><th>Вход</th><td>Запрос GeoJSON, период UTC, каталог STAC <code>sentinel-1-rtc</code></td></tr><tr><th>Выход</th><td><a class="badge art" href="#art-sar-01">SAR-АРТЕФАКТ-01</a> с обязательными полями <code>relative_orbit</code>, <code>orbit_state</code>, <code>orbit_consistent=True</code> и <code>nodata = 0.0</code></td></tr><tr><th>Разделы и требования</th><td><a class="badge mod" href="#mod-sar-vygr-01">SAR-ВЫГРУЗКА-01</a>, Глава 1 Части 1, <code>ФТ-SAR-M0-1..5</code></td></tr><tr><th>Критерий приёмки (DoD)</th><td>Ноль смешанных орбит в одном временном ряде; отсутствие подстановок 0.01/0.002 вместо NaN; межсезонная лог-корреляция статических сцен не ниже 0.70; тесты пройдены.</td></tr></table></div>
+</section>
+
+<section id="r2" class="level2">
+<h2>Р.2 DATA-SAR-02: Генерация маски layover/shadow и локального угла падения по ЦМР (P1)</h2>
+<div class="task-card"><table><tr><th>Суть</th><td>Построить битовый слой геометрических искажений радара для каждого орбитального трека по общей ЦМР проекта.</td></tr><tr><th>Вход</th><td><a class="badge art" href="#art-sar-01">SAR-АРТЕФАКТ-01</a> и общий слой проекта <code>АРТЕФАКТ-02</code> (ЦМР GLO-30)</td></tr><tr><th>Выход</th><td><a class="badge art" href="#art-sar-02">SAR-АРТЕФАКТ-02</a> и <a class="badge art" href="#art-sar-03">SAR-АРТЕФАКТ-03</a> (<code>qa_s1</code> <code>uint16</code> + <code>theta_loc</code>)</td></tr><tr><th>Разделы и требования</th><td><a class="badge mod" href="#mod-sar-pred-01">SAR-ПРЕДОБРАБОТКА-01</a>, Глава 2 Части 1, <code>ФТ-SAR-M1-1..4</code></td></tr><tr><th>Критерий приёмки (DoD)</th><td>Отдельные маски теней и наложений для каждой орбиты; проверка на горном полигоне и Хасанском районе; отсутствие ложных детекций гарей в теневых зонах.</td></tr></table></div>
+</section>
+
+<section id="r3" class="level2">
+<h2>Р.3 DATA-SAR-03: Единый модуль обесшумливания s1_despeckle под контракт pipeline_core (P1)</h2>
+<div class="task-card"><table><tr><th>Суть</th><td>Упаковать односнимочную и многовременную ветки обесшумливания за единый интерфейс <code>run(request, config)</code> с инвариантностью к чанкам.</td></tr><tr><th>Вход</th><td><a class="badge art" href="#art-sar-02">SAR-АРТЕФАКТ-02</a>, <a class="badge art" href="#art-sar-04">SAR-АРТЕФАКТ-04</a>, <a class="badge art" href="#art-sar-06">SAR-АРТЕФАКТ-06</a>, <a class="badge art" href="#art-sar-15">SAR-АРТЕФАКТ-15</a></td></tr><tr><th>Выход</th><td><a class="badge art" href="#art-sar-10">SAR-АРТЕФАКТ-10</a> (<code>gamma0_vv</code>, <code>gamma0_vh</code>, <code>log_vv</code>, <code>log_vh</code>, <code>sigma_ln</code>, <code>enl_eff</code>, <code>qa_s1</code>)</td></tr><tr><th>Разделы и требования</th><td><a class="badge mod" href="#mod-sar-obes-01">SAR-ОБЕСШУМЛИВАНИЕ-01</a>, <a class="badge mod" href="#mod-sar-obes-02">SAR-ОБЕСШУМЛИВАНИЕ-02</a>, <a class="badge mod" href="#mod-sar-obes-03">SAR-ОБЕСШУМЛИВАНИЕ-03</a>, <code>ФТ-SAR-D2..D3</code></td></tr><tr><th>Критерий приёмки (DoD)</th><td>Поддержка <code>single_date</code> и <code>rabasar_seasonal</code> (LOO / BWAM-Joint / loo_light); расхождение на чанках через <code>map_overlap</code> ≤ 1e-5; прохождение Судьи 1 и |Bias| ≤ 0.05 дБ в многовременном режиме.</td></tr></table></div>
+</section>
+
+<section id="r4" class="level2">
+<h2>Р.4 DATA-SAR-04: Стыковка сезонных окон с фронтами оптики и прошлогодним архивом (P1)</h2>
+<div class="task-card"><table><tr><th>Суть</th><td>Убрать холодный старт RABASAR без календарного хардкода за счёт 6 физических фаз и компактного архива прошлого года.</td></tr><tr><th>Вход</th><td><code>АРТЕФАКТ-17</code> (фронты Ŝ_y, Â_y), <code>АРТЕФАКТ-04</code> (ERA5-Land), <a class="badge art" href="#art-sar-14">SAR-АРТЕФАКТ-14</a></td></tr><tr><th>Выход</th><td><a class="badge art" href="#art-sar-06">SAR-АРТЕФАКТ-06</a> и обновлённый <a class="badge art" href="#art-sar-14">SAR-АРТЕФАКТ-14</a> (~16 Б/пикс.-орбиту-фазу)</td></tr><tr><th>Разделы и требования</th><td><a class="badge mod" href="#mod-sar-pred-03">SAR-ПРЕДОБРАБОТКА-03</a>, <a class="badge mod" href="#mod-sar-arh-01">SAR-АРХИВ-01</a>, Глава 4 Части 2</td></tr><tr><th>Критерий приёмки (DoD)</th><td>Ноль календарных констант в коде; изоляция мокрого снега и погодных выбросов > 1.5 дБ; в 1-й день лета сохраняется ≥ 90% ENL от M=10 и |Bias VH| ≤ 0.05 дБ.</td></tr></table></div>
+</section>
+
+<section id="r5" class="level2">
+<h2>Р.5 DATA-SAR-05: Всепогодный детектор гарей и фьюжн ASC + DESC в Геокуб 240 м (P2)</h2>
+<div class="task-card"><table><tr><th>Суть</th><td>Вычислять лог-аномалии внутри каждой орбиты, сливать ASC и DESC с маскированием теней и передавать события 30 м и сводку 240 м.</td></tr><tr><th>Вход</th><td><a class="badge art" href="#art-sar-10">SAR-АРТЕФАКТ-10</a>, <a class="badge art" href="#art-sar-14">SAR-АРТЕФАКТ-14</a>, <code>АРТЕФАКТ-03</code> (лес 30 м), <code>АРТЕФАКТ-05</code> (FIRMS)</td></tr><tr><th>Выход</th><td><a class="badge art" href="#art-sar-12">SAR-АРТЕФАКТ-12</a> (события 30 м) и <a class="badge art" href="#art-sar-13">SAR-АРТЕФАКТ-13</a> (сводка 240 м)</td></tr><tr><th>Разделы и требования</th><td><a class="badge mod" href="#mod-sar-det-01">SAR-ДЕТЕКЦИЯ-01</a>, Глава 5 Части 2, <code>ФТ-SAR-D5-4..7</code></td></tr><tr><th>Критерий приёмки (DoD)</th><td>Детекция гарей ≥ 1.8 га (≥ 20 пикс. 30 м) в 35-суточных облачных окнах Приморья; локальный single-date фоллбэк при срабатывании GLR; корректная агрегация в сетку 240 м EPSG:4326.</td></tr></table></div>
+</section>
+</section>
+
+
+<section id="part-4" class="level1">
+<h1>Часть 4. Интеграция с SentinelDenoising и требования к упаковке в pipeline_core</h1>
+
+<section id="s1" class="level2">
+<h2>С.1 Карта стыковки SAR с оптическим контуром P0/P1</h2>
+<p>SAR-подсистема не дублирует общие слои проекта и не переписывает официальные оптические продукты. Обмен строится строго через версионированные артефакты хранилища:</p>
+<figure class="diagram" id="diag-p0p1-integration">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 940 310" width="100%">
+<style>
+  .bg { fill: #ffffff; }
+  .box { fill: #fbfaf7; stroke: #4a5159; stroke-width: 1.5; rx: 7; }
+  .b1 { fill: #eef6f1; stroke: #1d6b4f; stroke-width: 2; rx: 7; }
+  .b2 { fill: #edf4fb; stroke: #2b6cb0; stroke-width: 2; rx: 7; }
+  .b3 { fill: #fdf6e7; stroke: #b7791f; stroke-width: 2; rx: 7; }
+  .b4 { fill: #f4effb; stroke: #6b46c1; stroke-width: 2; rx: 7; }
+  .b5 { fill: #fdeeee; stroke: #c53030; stroke-width: 2; rx: 7; }
+  .grp { fill: #f7f6f2; stroke: #c5c0b5; stroke-width: 1.2; stroke-dasharray: 5 4; rx: 9; }
+  text { font-family: "Segoe UI", system-ui, Arial, sans-serif; fill: #1f2328; }
+  .t-h { font-size: 13px; font-weight: 700; }
+  .t-s { font-size: 11px; fill: #4a5159; }
+  .t-g { font-size: 11.5px; font-weight: 700; fill: #1d6b4f; text-transform: uppercase; letter-spacing: 0.4px; }
+  .t-b { font-size: 10.5px; font-weight: 700; font-family: Consolas, Menlo, monospace; fill: #1d6b4f; }
+  .t-a { font-size: 10.5px; font-weight: 700; font-family: Consolas, Menlo, monospace; fill: #9c6210; }
+  .ar { fill: none; stroke: #4a5159; stroke-width: 1.7; marker-end: url(#arr); }
+  .ar1 { fill: none; stroke: #1d6b4f; stroke-width: 1.9; marker-end: url(#arr1); }
+  .ar5 { fill: none; stroke: #c53030; stroke-width: 1.7; stroke-dasharray: 5 3; marker-end: url(#arr5); }
+</style>
+<defs>
+  <marker id="arr" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#4a5159"/></marker>
+  <marker id="arr1" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#1d6b4f"/></marker>
+  <marker id="arr5" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#c53030"/></marker>
+</defs>
+
+<rect class="bg" x="0" y="0" width="940" height="310"/>
+<rect class="grp" x="14" y="14" width="430" height="282"/>
+<text class="t-g" x="26" y="34">Оптический контур SentinelDenoising (P0/P1)</text>
+<rect class="b3" x="28" y="50" width="402" height="58"/>
+<text class="t-b" x="40" y="70">ОБЕСШУМЛИВАНИЕ-02 → АРТЕФАКТ-17</text>
+<text class="t-s" x="40" y="88">Даты весеннего и осеннего фронтов Ŝ_y, Â_y и сезон g(t)</text>
+<rect class="b3" x="28" y="126" width="402" height="58"/>
+<text class="t-b" x="40" y="146">ОБЕСШУМЛИВАНИЕ-08 → АРТЕФАКТ-23</text>
+<text class="t-s" x="40" y="164">Нарушения полога (рубка/пожар, окно 35 сут, площадь ≥ 1.8 га)</text>
+<rect class="b3" x="28" y="202" width="402" height="74"/>
+<text class="t-b" x="40" y="222">АРХИВ-01 → АРТЕФАКТ-25</text>
+<text class="t-s" x="40" y="240">Климатология S̄, Ā и флаг «эпоха восстановления» (П24)</text>
+<text class="t-s" x="40" y="258">Общие слои: ЦМР (АРТ-02), лес 30 м (АРТ-03), ERA5 (АРТ-04)</text>
+
+<rect class="grp" x="496" y="14" width="430" height="282"/>
+<text class="t-g" x="508" y="34">Всепогодный контур SAR (S1-P0/P1)</text>
+<rect class="b1" x="510" y="50" width="402" height="58"/>
+<text class="t-b" x="522" y="70">SAR-ПРЕДОБРАБОТКА-03 (s1_seasonal_pool)</text>
+<text class="t-s" x="522" y="88">Берёт g(t), T_2m, snow_depth; отдаёт sar_snow_off_date (П13)</text>
+<rect class="b1" x="510" y="126" width="402" height="58"/>
+<text class="t-b" x="522" y="146">SAR-ДЕТЕКЦИЯ-01 (s1_change_detector)</text>
+<text class="t-s" x="522" y="164">Всепогодный свидетель гари в облачные муссонные окна</text>
+<rect class="b1" x="510" y="202" width="402" height="74"/>
+<text class="t-b" x="522" y="222">SAR-АРХИВ-01 (s1_archive)</text>
+<text class="t-s" x="522" y="240">Посезонные суперизображения (~16 Б/пикс.-орбиту-фазу)</text>
+<text class="t-s" x="522" y="258">Исключает до-пожарные кадры при статусе нарушения П24</text>
+
+<path class="ar1" d="M 430 72 L 510 72"/>
+<path class="ar" d="M 510 92 L 430 92"/>
+<path class="ar1" d="M 510 155 L 430 155"/>
+<path class="ar1" d="M 430 232 L 510 232"/>
+</svg>
+<figcaption>Двусторонняя стыковка SAR-контура с оптическим конвейером SentinelDenoising без смешения официальных оптических и радарных метрик.</figcaption>
+</figure>
+<ul>
+<li>Общие статические и метеорологические входы — ЦМР GLO-30 (<code>АРТЕФАКТ-02</code>), маска леса 30 м (<code>АРТЕФАКТ-03</code>), почасовые поля ERA5-Land (<code>АРТЕФАКТ-04</code>) и реестр активного горения FIRMS (<code>АРТЕФАКТ-05</code>) — читаются из общего хранилища без локальных копий.</li>
+<li>Оптические даты весеннего и осеннего фронтов (<code>АРТЕФАКТ-17</code>) задают границы летнего плато и бесснежного покоя для <code>s1_seasonal_pool</code>. Когда весенний переход закрыт облаками (на реальном лесу 2024 года Sentinel-2 молчал 35 дней с 27 марта по 1 мая), Sentinel-1 фиксирует сход снега за один пролёт (ΔVH = +3.05 дБ, Δ(VH/VV) = +1.50 дБ) и публикует вспомогательный флаг <code>sar_snow_off_date</code> отдельно от официального оптического <code>SOS_y</code> (правило П13).</li>
+<li>При подтверждении нарушения полога в <code>ОБЕСШУМЛИВАНИЕ-08</code> (<code>АРТЕФАКТ-23</code>) или <code>SAR-ДЕТЕКЦИЯ-01</code> пиксель получает флаг эпохи восстановления (правило П24), и до-пожарные кадры автоматически исключаются из летнего суперизображения следующего года.</li>
+</ul>
+</section>
+
+<section id="s2" class="level2">
+<h2>С.2 Соответствие спецификации разрабатываемых модулей (pipeline_core)</h2>
+<p>Каждый программный пакет SAR-подсистемы обязан соответствовать единой спецификации модулей проекта (разделы <code>ТИП-*</code>, <code>ОБЩ-*</code>, <code>ВХ-*</code>, <code>ВЫХ-*</code>, <code>ХР-*</code>, <code>ЖУР-*</code>, <code>ТЕСТ-*</code>, <code>МОД-*</code>).</p>
+<table>
+<thead><tr><th>Пакет модуля</th><th>Тип (ТИП-1)</th><th>Доступ в сеть</th><th>Точка входа и формат</th><th>Ключевые требования спецификации</th></tr></thead>
+<tbody>
+<tr><td><code>s1_loader</code></td><td><b>В</b> (выгрузка)</td><td>Только STAC S1 RTC</td><td><code>run(request, config) -&gt; xarray.Dataset</code></td><td><code>ОБЩ-4</code> (ретраи через <code>pipeline_core</code>), <code>ОБЩ-15</code> (токены только из env), <code>ВЫГ-1..8</code></td></tr>
+<tr><td><code>s1_geometry_rtc</code></td><td><b>О</b> (обработка)</td><td>Запрещён</td><td><code>run(request, config) -&gt; xarray.Dataset</code></td><td><code>ОБЩ-6</code> (идемпотентность), <code>ОБЩ-9</code> (UTC + EPSG:4326), <code>ВЫХ-1..11</code></td></tr>
+<tr><td><code>s1_noise_passport</code></td><td><b>О</b> (обработка)</td><td>Запрещён</td><td><code>run(request, config) -&gt; xarray.Dataset</code></td><td><code>ОБЩ-19</code> (явные dtypes), <code>ОБР-1..7</code>, векторизация без Python-циклов</td></tr>
+<tr><td><code>s1_seasonal_pool</code></td><td><b>О</b> (обработка)</td><td>Запрещён</td><td><code>run(request, config) -&gt; xarray.Dataset</code></td><td><code>ФТ-D1-4</code> (ноль календарных дат), <code>ХР-1..4</code> (запись только через пайплайн)</td></tr>
+<tr><td><code>s1_despeckle_single</code></td><td><b>М</b> (модель)</td><td>Запрещён</td><td><code>run(request, config) -&gt; xarray.Dataset</code></td><td><code>МОД-1..22</code> (версионированные веса + паспорт обучения), <code>ОБЩ-12</code> (seed из конфига), <code>map_overlap</code></td></tr>
+<tr><td><code>s1_despeckle_rabasar</code></td><td><b>О / М</b></td><td>Запрещён</td><td><code>run(request, config) -&gt; xarray.Dataset</code></td><td>Чанки Zarr v3 + Zstd с полной осью времени <code>time: -1</code>, <code>map_overlap</code> с гало ≥ 32 пикс.</td></tr>
+<tr><td><code>s1_change_detector</code></td><td><b>О</b> (обработка)</td><td>Запрещён</td><td><code>run(request, config) -&gt; xarray.Dataset</code></td><td>Сводка на эталонную сетку 240 м (<code>latitude</code>, <code>longitude</code>, <code>NaN</code> для пропусков)</td></tr>
+<tr><td><code>s1_quality_eval</code></td><td><b>О</b> (обработка)</td><td>Запрещён</td><td><code>run(request, config) -&gt; xarray.Dataset</code></td><td><code>ЖУР-1..8</code>, <code>ТЕСТ-1..5</code>, генерация <code>eval_provenance.json</code></td></tr>
+</tbody>
+</table>
+
+<details class="deep">
+<summary>Пример конфигурации параметров модуля (s1_despeckle/config/default.yaml)</summary>
+<div class="deep-body">
+<pre><code># s1_despeckle/config/default.yaml — только параметры алгоритма (ОБЩ-13)
+mode: auto                      # auto | rabasar | single_date
+single_date_method: rpn_trigamma # cascade_ftv_resnet | rpn_trigamma | yolo26_n | cf_nls_yj | sd_nagao
+rabasar_super_mode: bwam_joint  # loo | bwam_joint | bwam_light
+rabasar_ratio_denoiser: rpn_trigamma
+coldstart_light_max_m: 4        # включать light-denoised при M in [2, 4]
+nodata_eps: 1.0e-5              # порог валидной линейной мощности
+tile_size: 256                  # размер тайла DL, пикс.
+tile_overlap: 32                # гало перекрытия с 2D-окном Ханна, пикс.
+weather_outlier_db: 1.5         # порог отсева заморозков и ливней, дБ
+glr_change_weight_min: 0.2      # порог локального фоллбэка на single_date
+</code></pre>
+</div>
+</details>
+</section>
+
+<section id="s3" class="level2">
+<h2>С.3 Ключевые инженерные инварианты SAR-конвейера</h2>
+<ol>
+<li>Все вычисления выполняются только в линейной мощности \(\gamma^0\) либо в логарифмах с точной поправкой \(\psi(\hat L) - \ln \hat L\). Усреднение и MSE напрямую в децибелах запрещены.</li>
+<li>Никакого клиппинга верхних значений (0 дБ или p99.5) и никакой подстановки констант вместо nodata. Невалидные пиксели маскируются строго условием \(I \le 10^{-5}\) или <code>~isfinite(I)</code>.</li>
+<li>Восходящие и нисходящие орбиты никогда не смешиваются в одном суперизображении и не подаются в одну пару Судьи 2. Слияние ASC и DESC допускается только на уровне лог-аномалий с обнулением весов в зонах <code>layover</code> и <code>radar_shadow</code>.</li>
+<li>Паспорт шума (\(\hat L\), \(\hat\rho_S(1)\)) измеряется по данным самой сцены до оценки качества. Справочные константы 4.4 и 0.0 запрещено использовать как цели Судьи 1.</li>
+<li>Ни один денойзер не оценивается по ENL, EPI или модулю индекса Морана. Пропуск в продакшен открывает только пара: статус <code>PASS</code> по Судье 1 и минимальный лог-риск Судьи 2 отдельно по VV и VH.</li>
+<li>Ни одна нейросеть не обучается на пикселях тестовых полигонов и не загружается без <code>weights_only=True</code>. Дистанция между обучающими и тестовыми площадками проверяется программно (&gt; 200 км).</li>
+<li>Результат любого пространственного денойзера на чанках через <code>map_overlap</code> обязан совпадать с результатом на полном тайле с точностью не хуже \(10^{-5}\).</li>
+<li>Все изменения кода и весов принимаются только после прохождения полного набора <code>pytest</code> в прямом и обратном порядке, проверки линтера <code>ruff</code> и фиксации происхождения в <code>eval_provenance.json</code>.</li>
+</ol>
+</section>
+</section>
+
+</main>
+<script id="reg-js">
+(function(){
+  var inp = document.getElementById("reg-filter");
+  if (!inp) return;
+  var out = document.getElementById("reg-filter-count");
+  var rows = Array.prototype.slice.call(document.querySelectorAll("#tbl-glossary-modules tbody tr, #tbl-glossary-artifacts tbody tr"));
+  function apply(){
+    var q = inp.value.trim().toLowerCase();
+    var vis = 0;
+    rows.forEach(function(tr){
+      var ok = !q || (tr.getAttribute("data-search") || "").indexOf(q) >= 0;
+      tr.style.display = ok ? "" : "none";
+      if (ok) vis++;
+    });
+    if (out) out.textContent = q ? ("найдено строк: " + vis + " из " + rows.length) : "";
+  }
+  inp.addEventListener("input", apply);
+})();
+</script>
+</body>
+</html>
